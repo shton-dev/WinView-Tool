@@ -160,6 +160,33 @@ mod tests {
     }
 
     #[test]
+    fn collector_and_provider_capabilities_match_registered_metadata() {
+        use winview_core::Provider;
+        let metadata = builtin_registry().unwrap();
+        let pc = PcCollector::new();
+        let cpu = CpuCollector::new();
+        let network = NetworkCollector::new();
+        let pc_items = pc.requested_items().into_iter().cloned().collect::<Vec<_>>();
+        let pc_supported = WindowsSystemProvider.capabilities().supported_items
+            .into_iter().chain(WmiHardwareProvider.capabilities().supported_items)
+            .collect::<Vec<_>>();
+        for (category, requested, supported) in [
+            ("pc", pc_items, pc_supported),
+            ("cpu", cpu.requested_items().to_vec(), CpuWmiProvider.capabilities().supported_items),
+            ("network", network.requested_items().to_vec(), NetworkWmiProvider.capabilities().supported_items),
+        ] {
+            let requested_set = requested.iter().collect::<std::collections::BTreeSet<_>>();
+            let supported_set = supported.iter().collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(requested.len(), requested_set.len());
+            assert_eq!(supported.len(), supported_set.len());
+            assert_eq!(requested_set, supported_set);
+            for id in requested {
+                assert_eq!(metadata.item(&id).unwrap().category_id.as_str(), category);
+            }
+        }
+    }
+
+    #[test]
     fn sensitive_route_consent_does_not_affect_other_categories() {
         let metadata = builtin_registry().unwrap();
         let category = CategoryId::new("cpu").unwrap();
