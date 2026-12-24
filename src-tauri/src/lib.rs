@@ -1,19 +1,15 @@
-use std::{
-    fs::OpenOptions,
-    io::Write,
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{fs::OpenOptions, io::Write, path::PathBuf, sync::Arc};
 use tauri_plugin_dialog::DialogExt;
-use winview_core::{
-    builtin_registry, CategoryId, CollectionLevel, CollectionSession, CollectedItem, Collector,
-    ItemId, MetadataRegistry, ProviderContext, ProviderRegistry,
-};
 use winview_collectors::{cpu::CpuCollector, network::NetworkCollector, pc::PcCollector};
-use winview_platform_windows::{
-    cpu::CpuWmiProvider, network::NetworkWmiProvider, wmi::WmiHardwareProvider, WindowsSystemProvider,
+use winview_core::{
+    CategoryId, CollectedItem, CollectionLevel, CollectionSession, Collector, ItemId,
+    MetadataRegistry, ProviderContext, ProviderRegistry, builtin_registry,
 };
 use winview_export_csv::export_csv as build_csv;
+use winview_platform_windows::{
+    WindowsSystemProvider, cpu::CpuWmiProvider, network::NetworkWmiProvider,
+    wmi::WmiHardwareProvider,
+};
 
 #[tauri::command]
 fn app_status() -> String {
@@ -30,7 +26,8 @@ fn requested_items_for_category(
     level: CollectionLevel,
     include_sensitive_routes: bool,
 ) -> Result<Vec<ItemId>, String> {
-    let mut requested: Vec<ItemId> = metadata.items_for_level(level)
+    let mut requested: Vec<ItemId> = metadata
+        .items_for_level(level)
         .filter(|definition| definition.category_id == *category_id)
         .map(|definition| definition.id.clone())
         .collect();
@@ -45,7 +42,11 @@ fn requested_items_for_category(
     Ok(requested)
 }
 
-fn collect_category_blocking(category: String, level: String, include_sensitive_routes: bool) -> Result<Vec<CollectedItem>, String> {
+fn collect_category_blocking(
+    category: String,
+    level: String,
+    include_sensitive_routes: bool,
+) -> Result<Vec<CollectedItem>, String> {
     let category_id = CategoryId::new(category.clone()).map_err(|error| error.to_string())?;
     let collection_level = match level.as_str() {
         "basic" => CollectionLevel::Basic,
@@ -54,39 +55,71 @@ fn collect_category_blocking(category: String, level: String, include_sensitive_
         _ => return Err(format!("未対応の調査レベルです: {level}")),
     };
     let metadata = builtin_registry().map_err(|error| error.to_string())?;
-    let requested = requested_items_for_category(&metadata, &category_id, collection_level, include_sensitive_routes)?;
+    let requested = requested_items_for_category(
+        &metadata,
+        &category_id,
+        collection_level,
+        include_sensitive_routes,
+    )?;
     let mut providers = ProviderRegistry::default();
-    providers.register(Arc::new(WindowsSystemProvider)).map_err(|error| error.to_string())?;
-    providers.register(Arc::new(WmiHardwareProvider)).map_err(|error| error.to_string())?;
-    providers.register(Arc::new(CpuWmiProvider)).map_err(|error| error.to_string())?;
-    providers.register(Arc::new(NetworkWmiProvider)).map_err(|error| error.to_string())?;
+    providers
+        .register(Arc::new(WindowsSystemProvider))
+        .map_err(|error| error.to_string())?;
+    providers
+        .register(Arc::new(WmiHardwareProvider))
+        .map_err(|error| error.to_string())?;
+    providers
+        .register(Arc::new(CpuWmiProvider))
+        .map_err(|error| error.to_string())?;
+    providers
+        .register(Arc::new(NetworkWmiProvider))
+        .map_err(|error| error.to_string())?;
 
     let context = ProviderContext::default();
     let items = match category.as_str() {
-        "pc" => PcCollector::new().with_requested_items(&requested).collect(&context, &providers),
-        "cpu" => CpuCollector::new().with_requested_items(&requested).collect(&context, &providers),
-        "network" => NetworkCollector::new().with_requested_items(&requested).collect(&context, &providers),
+        "pc" => PcCollector::new()
+            .with_requested_items(&requested)
+            .collect(&context, &providers),
+        "cpu" => CpuCollector::new()
+            .with_requested_items(&requested)
+            .collect(&context, &providers),
+        "network" => NetworkCollector::new()
+            .with_requested_items(&requested)
+            .collect(&context, &providers),
         _ => return Err(format!("未対応の調査カテゴリです: {category}")),
-    }.map_err(|error| error.to_string())?;
+    }
+    .map_err(|error| error.to_string())?;
 
-    let validated = items.into_iter().map(|item| {
-        let definition = metadata.item(&item.item_id).cloned()
-            .ok_or_else(|| format!("取得項目のメタデータがありません: {}", item.item_id))?;
-        Ok((item, definition))
-    }).collect::<Result<Vec<_>, String>>()?;
+    let validated = items
+        .into_iter()
+        .map(|item| {
+            let definition = metadata
+                .item(&item.item_id)
+                .cloned()
+                .ok_or_else(|| format!("取得項目のメタデータがありません: {}", item.item_id))?;
+            Ok((item, definition))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
 
     let mut session = CollectionSession::new();
-    session.replace_category(&category_id, validated).map_err(|error| error.to_string())?;
+    session
+        .replace_category(&category_id, validated)
+        .map_err(|error| error.to_string())?;
     Ok(session.all().cloned().collect())
 }
 
 #[tauri::command]
-async fn collect_category(category_id: String, collection_level: String, include_sensitive_routes: bool) -> Result<Vec<CollectedItem>, String> {
-    tauri::async_runtime::spawn_blocking(move || collect_category_blocking(category_id, collection_level, include_sensitive_routes))
-        .await
-        .map_err(|error| error.to_string())?
+async fn collect_category(
+    category_id: String,
+    collection_level: String,
+    include_sensitive_routes: bool,
+) -> Result<Vec<CollectedItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collect_category_blocking(category_id, collection_level, include_sensitive_routes)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
-
 
 #[tauri::command]
 async fn export_csv(
@@ -112,7 +145,10 @@ async fn export_csv(
         if path.extension().is_none() {
             path.set_extension("csv");
         }
-        if !path.extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("csv")) {
+        if !path
+            .extension()
+            .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("csv"))
+        {
             return Err("保存先の拡張子は.csvを指定してください".into());
         }
 
@@ -120,7 +156,9 @@ async fn export_csv(
             .write(true)
             .create_new(true)
             .open(&path)
-            .map_err(|error| format!("ファイルを作成できません。既存ファイルは上書きしません: {error}"))?;
+            .map_err(|error| {
+                format!("ファイルを作成できません。既存ファイルは上書きしません: {error}")
+            })?;
         if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
             drop(file);
             let _ = std::fs::remove_file(&path);
@@ -136,7 +174,11 @@ async fn export_csv(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![app_status, collect_category, export_csv])
+        .invoke_handler(tauri::generate_handler![
+            app_status,
+            collect_category,
+            export_csv
+        ])
         .run(tauri::generate_context!())
         .expect("WinView Toolの起動に失敗しました");
 }
@@ -149,14 +191,26 @@ mod tests {
     fn sensitive_route_addresses_require_explicit_consent() {
         let metadata = builtin_registry().unwrap();
         let category = CategoryId::new("network").unwrap();
-        let denied = requested_items_for_category(&metadata, &category, CollectionLevel::Full, false).unwrap();
-        assert!(!denied.iter().any(|id| matches!(id.as_str(), "route_destination" | "route_next_hop")));
+        let denied =
+            requested_items_for_category(&metadata, &category, CollectionLevel::Full, false)
+                .unwrap();
+        assert!(
+            !denied
+                .iter()
+                .any(|id| matches!(id.as_str(), "route_destination" | "route_next_hop"))
+        );
         assert!(!denied.iter().any(|id| id.as_str() == "network_adapter_mac"));
 
-        let allowed = requested_items_for_category(&metadata, &category, CollectionLevel::Full, true).unwrap();
+        let allowed =
+            requested_items_for_category(&metadata, &category, CollectionLevel::Full, true)
+                .unwrap();
         assert!(allowed.iter().any(|id| id.as_str() == "route_destination"));
         assert!(allowed.iter().any(|id| id.as_str() == "route_next_hop"));
-        assert!(!allowed.iter().any(|id| id.as_str() == "network_adapter_mac"));
+        assert!(
+            !allowed
+                .iter()
+                .any(|id| id.as_str() == "network_adapter_mac")
+        );
     }
 
     #[test]
@@ -166,14 +220,29 @@ mod tests {
         let pc = PcCollector::new();
         let cpu = CpuCollector::new();
         let network = NetworkCollector::new();
-        let pc_items = pc.requested_items().into_iter().cloned().collect::<Vec<_>>();
-        let pc_supported = WindowsSystemProvider.capabilities().supported_items
-            .into_iter().chain(WmiHardwareProvider.capabilities().supported_items)
+        let pc_items = pc
+            .requested_items()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        let pc_supported = WindowsSystemProvider
+            .capabilities()
+            .supported_items
+            .into_iter()
+            .chain(WmiHardwareProvider.capabilities().supported_items)
             .collect::<Vec<_>>();
         for (category, requested, supported) in [
             ("pc", pc_items, pc_supported),
-            ("cpu", cpu.requested_items().to_vec(), CpuWmiProvider.capabilities().supported_items),
-            ("network", network.requested_items().to_vec(), NetworkWmiProvider.capabilities().supported_items),
+            (
+                "cpu",
+                cpu.requested_items().to_vec(),
+                CpuWmiProvider.capabilities().supported_items,
+            ),
+            (
+                "network",
+                network.requested_items().to_vec(),
+                NetworkWmiProvider.capabilities().supported_items,
+            ),
         ] {
             let requested_set = requested.iter().collect::<std::collections::BTreeSet<_>>();
             let supported_set = supported.iter().collect::<std::collections::BTreeSet<_>>();
@@ -190,8 +259,12 @@ mod tests {
     fn sensitive_route_consent_does_not_affect_other_categories() {
         let metadata = builtin_registry().unwrap();
         let category = CategoryId::new("cpu").unwrap();
-        let normal = requested_items_for_category(&metadata, &category, CollectionLevel::Full, false).unwrap();
-        let with_route_consent = requested_items_for_category(&metadata, &category, CollectionLevel::Full, true).unwrap();
+        let normal =
+            requested_items_for_category(&metadata, &category, CollectionLevel::Full, false)
+                .unwrap();
+        let with_route_consent =
+            requested_items_for_category(&metadata, &category, CollectionLevel::Full, true)
+                .unwrap();
         assert_eq!(normal, with_route_consent);
     }
 }

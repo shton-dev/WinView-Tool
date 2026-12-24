@@ -8,19 +8,40 @@ mod builtin_items;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum CollectionLevel { Basic, Standard, Full }
+pub enum CollectionLevel {
+    Basic,
+    Standard,
+    Full,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Sensitivity { Public, SystemInfo, Personal, Sensitive, Secret }
+pub enum Sensitivity {
+    Public,
+    SystemInfo,
+    Personal,
+    Sensitive,
+    Secret,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum OsTarget { Windows10, Windows11, Server2019, Server2022, Server2025 }
+pub enum OsTarget {
+    Windows10,
+    Windows11,
+    Server2019,
+    Server2022,
+    Server2025,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum OsSupportStatus { Verified, Conditional, Unsupported, Unverified }
+pub enum OsSupportStatus {
+    Verified,
+    Conditional,
+    Unsupported,
+    Unverified,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CategoryDefinition {
@@ -66,18 +87,24 @@ pub enum MetadataError {
 }
 
 impl MetadataRegistry {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn register_category(&mut self, category: CategoryDefinition) -> Result<(), MetadataError> {
         let id = category.id.clone();
-        if self.categories.contains_key(&id) { return Err(MetadataError::DuplicateCategory(id)); }
+        if self.categories.contains_key(&id) {
+            return Err(MetadataError::DuplicateCategory(id));
+        }
         self.categories.insert(id, category);
         Ok(())
     }
 
     pub fn register_item(&mut self, item: ItemDefinition) -> Result<(), MetadataError> {
         let id = item.id.clone();
-        if self.items.contains_key(&id) { return Err(MetadataError::DuplicateItem(id)); }
+        if self.items.contains_key(&id) {
+            return Err(MetadataError::DuplicateItem(id));
+        }
         if !self.categories.contains_key(&item.category_id) {
             return Err(MetadataError::UnknownCategory(item.category_id));
         }
@@ -87,7 +114,11 @@ impl MetadataRegistry {
         if item.sensitivity == Sensitivity::Secret && item.default_export {
             return Err(MetadataError::SecretExportEnabled(id));
         }
-        if matches!(item.sensitivity, Sensitivity::Personal | Sensitivity::Sensitive) && item.default_export {
+        if matches!(
+            item.sensitivity,
+            Sensitivity::Personal | Sensitivity::Sensitive
+        ) && item.default_export
+        {
             return Err(MetadataError::SensitiveExportEnabled(id));
         }
         self.items.insert(id, item);
@@ -107,15 +138,24 @@ impl MetadataRegistry {
     }
 
     pub fn os_support(&self, item_id: &ItemId, target: OsTarget) -> OsSupportStatus {
-        self.os_support.get(&(item_id.clone(), target))
+        self.os_support
+            .get(&(item_id.clone(), target))
             .map(|entry| entry.status)
             .unwrap_or(OsSupportStatus::Unverified)
     }
 
-    pub fn category(&self, id: &CategoryId) -> Option<&CategoryDefinition> { self.categories.get(id) }
-    pub fn item(&self, id: &ItemId) -> Option<&ItemDefinition> { self.items.get(id) }
-    pub fn categories(&self) -> impl Iterator<Item = &CategoryDefinition> { self.categories.values() }
-    pub fn items(&self) -> impl Iterator<Item = &ItemDefinition> { self.items.values() }
+    pub fn category(&self, id: &CategoryId) -> Option<&CategoryDefinition> {
+        self.categories.get(id)
+    }
+    pub fn item(&self, id: &ItemId) -> Option<&ItemDefinition> {
+        self.items.get(id)
+    }
+    pub fn categories(&self) -> impl Iterator<Item = &CategoryDefinition> {
+        self.categories.values()
+    }
+    pub fn items(&self) -> impl Iterator<Item = &ItemDefinition> {
+        self.items.values()
+    }
 
     pub fn categories_in_display_order(&self) -> Vec<&CategoryDefinition> {
         let mut categories: Vec<_> = self.categories.values().collect();
@@ -123,30 +163,51 @@ impl MetadataRegistry {
         categories
     }
 
-    pub fn category_items(&self, category_id: &CategoryId) -> impl Iterator<Item = &ItemDefinition> {
-        self.items.values().filter(move |item| &item.category_id == category_id)
+    pub fn category_items(
+        &self,
+        category_id: &CategoryId,
+    ) -> impl Iterator<Item = &ItemDefinition> {
+        self.items
+            .values()
+            .filter(move |item| &item.category_id == category_id)
     }
 
     pub fn items_for_level(&self, level: CollectionLevel) -> impl Iterator<Item = &ItemDefinition> {
         self.items.values().filter(move |item| {
             item.collection_level <= level
-                && !matches!(item.sensitivity, Sensitivity::Personal | Sensitivity::Sensitive | Sensitivity::Secret)
+                && !matches!(
+                    item.sensitivity,
+                    Sensitivity::Personal | Sensitivity::Sensitive | Sensitivity::Secret
+                )
         })
     }
 
     pub fn default_export_items(&self) -> impl Iterator<Item = &ItemDefinition> {
-        self.items.values().filter(|item| item.default_export
-            && !matches!(item.sensitivity, Sensitivity::Personal | Sensitivity::Sensitive | Sensitivity::Secret))
+        self.items.values().filter(|item| {
+            item.default_export
+                && !matches!(
+                    item.sensitivity,
+                    Sensitivity::Personal | Sensitivity::Sensitive | Sensitivity::Secret
+                )
+        })
     }
 
-    pub fn item_count(&self) -> usize { self.items.len() }
-    pub fn category_count(&self) -> usize { self.categories.len() }
+    pub fn item_count(&self) -> usize {
+        self.items.len()
+    }
+    pub fn category_count(&self) -> usize {
+        self.categories.len()
+    }
 }
 
 pub fn builtin_registry() -> Result<MetadataRegistry, MetadataError> {
     let mut registry = MetadataRegistry::new();
-    for category in builtin_categories::definitions() { registry.register_category(category)?; }
-    for item in builtin_items::definitions() { registry.register_item(item)?; }
+    for category in builtin_categories::definitions() {
+        registry.register_category(category)?;
+    }
+    for item in builtin_items::definitions() {
+        registry.register_item(item)?;
+    }
     Ok(registry)
 }
 
@@ -164,9 +225,18 @@ mod tests {
     #[test]
     fn collection_levels_include_expected_items_without_sensitive_data() {
         let registry = builtin_registry().unwrap();
-        let basic: Vec<_> = registry.items_for_level(CollectionLevel::Basic).map(|item| item.id.as_str()).collect();
-        let standard: Vec<_> = registry.items_for_level(CollectionLevel::Standard).map(|item| item.id.as_str()).collect();
-        let full: Vec<_> = registry.items_for_level(CollectionLevel::Full).map(|item| item.id.as_str()).collect();
+        let basic: Vec<_> = registry
+            .items_for_level(CollectionLevel::Basic)
+            .map(|item| item.id.as_str())
+            .collect();
+        let standard: Vec<_> = registry
+            .items_for_level(CollectionLevel::Standard)
+            .map(|item| item.id.as_str())
+            .collect();
+        let full: Vec<_> = registry
+            .items_for_level(CollectionLevel::Full)
+            .map(|item| item.id.as_str())
+            .collect();
 
         assert!(basic.contains(&"cpu_name"));
         assert!(!basic.contains(&"cpu_socket"));
@@ -192,7 +262,10 @@ mod tests {
     fn sensitive_items_are_not_enabled_for_default_export() {
         let registry = builtin_registry().unwrap();
         for item in registry.items() {
-            if matches!(item.sensitivity, Sensitivity::Personal | Sensitivity::Sensitive | Sensitivity::Secret) {
+            if matches!(
+                item.sensitivity,
+                Sensitivity::Personal | Sensitivity::Sensitive | Sensitivity::Secret
+            ) {
                 assert!(!item.default_export, "{}", item.id);
             }
         }
@@ -202,29 +275,44 @@ mod tests {
     fn network_category_contains_route_items() {
         let registry = builtin_registry().unwrap();
         let network = CategoryId::new("network").unwrap();
-        assert!(registry.category_items(&network).any(|item| item.id.as_str() == "route_destination"));
+        assert!(
+            registry
+                .category_items(&network)
+                .any(|item| item.id.as_str() == "route_destination")
+        );
     }
 
     #[test]
     fn unverified_os_is_never_reported_as_supported() {
         let registry = builtin_registry().unwrap();
         let item = ItemId::new("os_name").unwrap();
-        assert_eq!(registry.os_support(&item, OsTarget::Windows11), OsSupportStatus::Unverified);
+        assert_eq!(
+            registry.os_support(&item, OsTarget::Windows11),
+            OsSupportStatus::Unverified
+        );
     }
 
     #[test]
     fn level_filter_only_returns_enabled_items_at_or_below_level() {
         let registry = builtin_registry().unwrap();
-        assert!(registry.items_for_level(CollectionLevel::Basic)
-            .all(|item| item.collection_level == CollectionLevel::Basic));
-        assert!(registry.items_for_level(CollectionLevel::Standard)
-            .all(|item| item.collection_level <= CollectionLevel::Standard));
+        assert!(
+            registry
+                .items_for_level(CollectionLevel::Basic)
+                .all(|item| item.collection_level == CollectionLevel::Basic)
+        );
+        assert!(
+            registry
+                .items_for_level(CollectionLevel::Standard)
+                .all(|item| item.collection_level <= CollectionLevel::Standard)
+        );
     }
 
     #[test]
     fn default_export_excludes_sensitive_items() {
         let registry = builtin_registry().unwrap();
-        assert!(registry.default_export_items().all(|item|
-            !matches!(item.sensitivity, Sensitivity::Personal | Sensitivity::Sensitive | Sensitivity::Secret)));
+        assert!(registry.default_export_items().all(|item| !matches!(
+            item.sensitivity,
+            Sensitivity::Personal | Sensitivity::Sensitive | Sensitivity::Secret
+        )));
     }
 }

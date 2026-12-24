@@ -14,7 +14,9 @@ macro_rules! define_id {
                 let value = value.into();
                 let valid = !value.is_empty()
                     && value.trim() == value
-                    && value.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+                    && value
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
                 if !valid {
                     return Err(ModelError::InvalidId(stringify!($name)));
                 }
@@ -72,7 +74,9 @@ mod tests {
     fn rejects_invalid_ids_during_deserialization() {
         assert!(serde_json::from_str::<ItemId>(r#""Bad ID""#).is_err());
         assert_eq!(
-            serde_json::from_str::<ItemId>(r#""valid_item_01""#).unwrap().as_str(),
+            serde_json::from_str::<ItemId>(r#""valid_item_01""#)
+                .unwrap()
+                .as_str(),
             "valid_item_01"
         );
     }

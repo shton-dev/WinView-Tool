@@ -49,7 +49,11 @@ impl CollectedItem {
             return Err(ModelError::InvalidId("ItemId"));
         }
 
-        match (definition.cardinality, self.instance_id.is_some(), self.value.is_some()) {
+        match (
+            definition.cardinality,
+            self.instance_id.is_some(),
+            self.value.is_some(),
+        ) {
             (Cardinality::Single, true, _) => return Err(ModelError::UnexpectedInstanceId),
             (Cardinality::Multiple, false, true) => return Err(ModelError::MissingInstanceId),
             _ => {}
@@ -111,6 +115,9 @@ mod tests {
             duration_ms: None,
             error: None,
         };
-        assert_eq!(item.validate(definition), Err(ModelError::MissingInstanceId));
+        assert_eq!(
+            item.validate(definition),
+            Err(ModelError::MissingInstanceId)
+        );
     }
 }

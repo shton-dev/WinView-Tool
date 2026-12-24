@@ -44,7 +44,10 @@ impl CollectionSession {
     }
 
     pub fn category(&self, category_id: &CategoryId) -> Vec<&CollectedItem> {
-        self.items.values().filter(|item| &item.category_id == category_id).collect()
+        self.items
+            .values()
+            .filter(|item| &item.category_id == category_id)
+            .collect()
     }
 
     pub fn insert(
@@ -86,7 +89,8 @@ impl CollectionSession {
             }
         }
 
-        self.items.retain(|_, item| &item.category_id != category_id);
+        self.items
+            .retain(|_, item| &item.category_id != category_id);
         self.items.extend(replacement);
         Ok(())
     }
