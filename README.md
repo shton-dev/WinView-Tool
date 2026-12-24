@@ -94,6 +94,8 @@ PCView の操作感を参考に、カテゴリごとに情報を確認できる�
 | Network Windows API Provider・画面統合 | 未実装 |
 | Appli / Printer / Device / WMI / Update / Task / Security | 未実装 |
 
+開発中の実装状況・完成度・検証状況は [開発進捗・実装状況一覧](docs/開発進捗・実装状況一覧.md) を参照してください。
+
 設計書は [docs/architecture](docs/architecture/) と [docs/data](docs/data/) を参照してください。
 
 ## 調査カテゴリ
