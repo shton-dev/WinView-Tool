@@ -85,7 +85,7 @@ impl CpuWmiProvider {
         let mp = (5 * doy + 2) / 153;
         let day = doy - (153 * mp + 2) / 5 + 1;
         let month = mp + if mp < 10 { 3 } else { -9 };
-        year += i64::from(month <= 2);
+        year += if month <= 2 { 1 } else { 0 };
         format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
             day_seconds / 3600, (day_seconds % 3600) / 60, day_seconds % 60)
     }
@@ -260,6 +260,6 @@ mod tests {
             &ProviderRequest { item_ids: vec![ItemId::new("cpu_processor_id").unwrap()] },
             &ProviderContext::default(),
         );
-        assert_eq!(result, Err(ProviderError::Unsupported));
+        assert!(matches!(result, Err(ProviderError::Unsupported)));
     }
 }
