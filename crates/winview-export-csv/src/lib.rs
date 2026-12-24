@@ -17,7 +17,9 @@ const HEADERS: &[&str] = &[
 
 fn safe_text(value: &str) -> String {
     let first = value.trim_start_matches(char::is_whitespace).chars().next();
-    if matches!(first, Some('=' | '+' | '-' | '@' | '\t' | '\r' | '\n')) {
+    if matches!(first, Some('=' | '+' | '-' | '@' | '＝' | '＋' | '－' | '＠'))
+        || matches!(value.chars().next(), Some('\t' | '\r' | '\n'))
+    {
         format!("'{value}")
     } else {
         value.to_string()
@@ -207,6 +209,14 @@ mod tests {
         let bytes = export_csv(&[sample_item(TypedValue::String("=1+1".into()))], &metadata).unwrap();
         let text = String::from_utf8(bytes[3..].to_vec()).unwrap();
         assert!(text.contains("'=1+1"));
+    }
+
+    #[test]
+    fn protects_control_prefixes_and_fullwidth_formula_markers() {
+        for value in ["\ttext", "\rtext", "\ntext", "  =1+1", "＝1+1"] {
+            assert_eq!(safe_text(value), format!("'{value}"));
+        }
+        assert_eq!(safe_text("Windows 11"), "Windows 11");
     }
 
     #[test]
