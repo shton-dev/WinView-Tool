@@ -30,6 +30,11 @@ impl Default for CpuCollector {
 impl CpuCollector {
     pub fn new() -> Self { Self::default() }
 
+    pub fn with_requested_items(mut self, requested: &[ItemId]) -> Self {
+        self.item_ids.retain(|id| requested.contains(id));
+        self
+    }
+
     pub fn requested_items(&self) -> &[ItemId] { &self.item_ids }
 }
 

@@ -34,7 +34,15 @@ app.innerHTML = `
         <button class="tab active" type="button" data-category="pc" role="tab" aria-selected="true">PC情報</button>
         <button class="tab" type="button" data-category="cpu" role="tab" aria-selected="false">CPU</button>
       </div>
-      <button id="collect-button" class="primary-button" type="button">調査開始</button>
+      <div class="toolbar-actions">
+        <label for="collection-level">調査レベル</label>
+        <select id="collection-level">
+          <option value="basic">Basic</option>
+          <option value="standard" selected>Standard</option>
+          <option value="full">Full</option>
+        </select>
+        <button id="collect-button" class="primary-button" type="button">調査開始</button>
+      </div>
     </section>
 
     <section class="status-panel" aria-live="polite">
@@ -70,8 +78,10 @@ const count = document.querySelector<HTMLSpanElement>("#result-count");
 const title = document.querySelector<HTMLHeadingElement>("#category-title");
 const description = document.querySelector<HTMLParagraphElement>("#category-description");
 const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-category]")];
+const levelSelect = document.querySelector<HTMLSelectElement>("#collection-level");
 
 let currentCategory = "pc";
+let currentLevel = "standard";
 let isCollecting = false;
 
 const categoryInfo: Record<string, { title: string; description: string }> = {
@@ -176,7 +186,11 @@ async function collect(): Promise<void> {
   status.textContent = "情報を取得しています...";
   status.dataset.state = "working";
   try {
-    const items = await invoke<CollectedItem[]>("collect_category", { categoryId: currentCategory });
+    currentLevel = levelSelect?.value ?? "standard";
+    const items = await invoke<CollectedItem[]>("collect_category", {
+      categoryId: currentCategory,
+      collectionLevel: currentLevel,
+    });
     renderResults(items);
     status.textContent = `調査完了: ${items.length} 件`;
     status.dataset.state = "success";

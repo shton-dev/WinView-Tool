@@ -128,7 +128,10 @@ impl MetadataRegistry {
     }
 
     pub fn items_for_level(&self, level: CollectionLevel) -> impl Iterator<Item = &ItemDefinition> {
-        self.items.values().filter(move |item| item.collection_level <= level && item.default_enabled)
+        self.items.values().filter(move |item| {
+            item.collection_level <= level
+                && !matches!(item.sensitivity, Sensitivity::Personal | Sensitivity::Sensitive | Sensitivity::Secret)
+        })
     }
 
     pub fn default_export_items(&self) -> impl Iterator<Item = &ItemDefinition> {

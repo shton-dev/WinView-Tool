@@ -31,6 +31,11 @@ impl Default for PcCollector {
 }
 impl PcCollector {
     pub fn new()->Self { Self::default() }
+    pub fn with_requested_items(mut self, requested: &[ItemId]) -> Self {
+        self.windows_item_ids.retain(|id| requested.contains(id));
+        self.wmi_item_ids.retain(|id| requested.contains(id));
+        self
+    }
     pub fn requested_items(&self)->Vec<&ItemId> { self.windows_item_ids.iter().chain(&self.wmi_item_ids).collect() }
     fn validate(items:&[CollectedItem],requested:&[ItemId],provider:&ProviderId)->Result<(),CollectorError> {
         for item in items {

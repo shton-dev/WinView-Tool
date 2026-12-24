@@ -16,6 +16,9 @@ h1 { margin: 0; font-size: 27px; }
 .version { color: #64748b; font-size: 12px; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 22px 0; }
 .tabs { display: flex; gap: 6px; padding: 4px; border: 1px solid #d9dee7; border-radius: 9px; background: #e9edf3; }
+.toolbar-actions { display: flex; align-items: center; gap: 9px; }
+.toolbar-actions label { color: #64748b; font-size: 12px; }
+.toolbar-actions select { border: 1px solid #cbd3df; border-radius: 7px; padding: 9px 28px 9px 10px; color: inherit; background: #fff; }
 .tab { border: 0; border-radius: 6px; padding: 9px 18px; color: #526074; background: transparent; cursor: pointer; }
 .tab.active { color: #17365d; background: #fff; box-shadow: 0 1px 3px #18283b20; font-weight: 600; }
 .primary-button { border: 0; border-radius: 8px; padding: 10px 22px; color: #fff; background: #205da8; font-weight: 600; cursor: pointer; }
@@ -53,6 +56,8 @@ footer { padding: 16px 2px 0; color: #7b8798; font-size: 11px; }
   .eyebrow, .version, .subtitle, .status-panel p, .results-heading span, footer { color: #aab4c4; }
   .tabs { background: #202630; border-color: #343b48; }
   .tab { color: #aab4c4; }
+  .toolbar-actions label { color: #aab4c4; }
+  .toolbar-actions select { color: #e5e7eb; background: #202630; border-color: #495568; }
   .tab.active { color: #e5efff; background: #34445a; }
   .status-panel, .results-panel { background: #202630; border-color: #343b48; }
   .results-heading, th, td { border-color: #343b48; }
