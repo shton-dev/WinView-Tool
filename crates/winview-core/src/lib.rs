@@ -13,7 +13,10 @@ pub use collection::{CollectionSession, SessionError};
 pub use error::{CollectionErrorInfo, ErrorDomain, ModelError};
 pub use ids::{CategoryId, CollectorId, InstanceId, ItemId, ProviderId};
 pub use metadata::{Cardinality, DataType, ItemDefinition, TypedValue, VersionValue};
-pub use metadata_registry::{builtin_registry, CategoryDefinition, CollectionLevel, MetadataError, MetadataRegistry, Sensitivity};
+pub use metadata_registry::{
+    builtin_registry, CategoryDefinition, CollectionLevel, ItemOsSupport, MetadataError,
+    MetadataRegistry, OsSupportStatus, OsTarget, Sensitivity,
+};
 pub use models::{CollectedItem, CollectionStatus};
 pub use provider::{
     Provider, ProviderCapabilities, ProviderContext, ProviderError, ProviderRegistry,
@@ -21,6 +24,4 @@ pub use provider::{
 };
 
 /// コア層の初期化確認用。
-pub fn core_status() -> &'static str {
-    "WinView Core ready"
-}
+pub fn core_status() -> &'static str { "WinView Core ready" }

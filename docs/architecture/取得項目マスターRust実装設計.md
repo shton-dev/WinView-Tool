@@ -1,53 +1,78 @@
-# 取得項目マスター Rust実装設計
+# 取得項目マスターRust実装設計
 
-- 文書ID: WVT-DATA-003
+- 文書ID: WVT-IMPL-003
 - 版数: 1.0
+- 対象: WinView Tool
 - 状態: 初期実装
-- 最終更新: 2026-12-24
+- 更新日: 2026-12-24
 
 ## 1. 目的
 
-全カテゴリ取得項目マスターをRustの型付きメタデータへ変換し、Collector・UI・CSV Exportが同一の定義を参照する。項目名や型を取得処理へ直接埋め込まず、変更箇所をマスターへ集約する。
+全10カテゴリの取得項目定義をRustコードから一元参照できるようにする。画面表示、調査レベル判定、Provider選択、CSV出力ポリシーが同じメタデータを参照し、各Collectorへの項目名や出力条件のハードコードを避ける。
 
-## 2. 実装規模
+## 2. 実装構成
 
-元の「全カテゴリ取得項目マスター.md」から10カテゴリ・621項目を登録する。カテゴリ別件数はPC 62、CPU 56、Network 95、Appli 72、Printer 30、Device 30、WMI 17、Update 73、Task 92、Security 94。
+- `metadata.rs`: DataType、Cardinality、TypedValue、ItemDefinition
+- `metadata_registry.rs`: CategoryDefinition、CollectionLevel、Sensitivity、OS互換性、登録・検索API
+- `metadata_registry/builtin_categories.rs`: 10カテゴリの表示順と翻訳キー
+- `metadata_registry/builtin_items.rs`: 621項目の静的マスター
+- `lib.rs`: 公開API
 
-## 3. 型定義
+初期版はRust静的定義とする。項目定義を外部ファイルへ移す場合もItemDefinitionとRegistryの公開契約を維持し、読み込み層だけを交換する。
 
-- CategoryDefinition: ID、名称キー、説明キー、表示順
-- ItemDefinition: ID、CategoryId、名称キー、説明キー、DataType、Cardinality、Unit、Sensitivity、既定有効、既定CSV出力、CollectionLevel、Provider候補
-- CollectionLevel: Basic / Standard / Full
-- Sensitivity: Public / SystemInfo / Personal / Sensitive / Secret
+## 3. 項目定義
 
-初期既定有効はBasic/Standard項目をtrue、Full項目をfalseとする。これはStandard調査を初期値とする方針に基づく。カテゴリ別設定で変更できるよう、項目定義自体は不変の初期値として扱う。
+ItemDefinitionは次を保持する。
 
-## 4. 機微情報ポリシー
+- 安定したItemId、CategoryId
+- name_key、description_key
+- DataType、Cardinality、unit
+- sensitivity
+- default_enabled、default_export
+- collection_level
+- provider_candidates
 
-Personal / Sensitive / Secretは既定CSV出力を禁止する。Secretは取得禁止項目として扱い、将来の登録時にも明示的に拒否する。ユーザーが明示的に出力対象を選択する機能を追加する場合も、Secretは対象外とする。
+Provider候補は方式選定のメタデータであり、実装済みProviderの存在を意味しない。実Providerの登録・Capability照合はProviderRegistry側で行う。
 
-## 5. Provider候補
+## 4. 調査レベル
 
-マスターに記載されたProvider略号を候補配列として保持する。これは取得実装の確定を意味しない。OS/Build/Edition対応、必要権限、優先順位、タイムアウト、件数上限、InstanceId生成規則は別のCapability/Binding定義で管理する。
+Basic / Standard / Fullは包含関係とする。BasicはBasic項目、StandardはBasic+Standard、Fullは全レベルを対象とする。default_enabled=falseの項目はレベルに関係なく初期取得対象から除外する。カテゴリ単位の上書き設定は後続のSettings層で適用し、Registryの静的定義を書き換えない。
 
-## 6. Registry検証
+## 5. 機微情報とCSV既定出力
 
-起動時またはテスト時に以下を検証する。
-- CategoryIdとItemIdの重複
-- 未登録CategoryIdへのItem参照
-- Secretの既定CSV出力
-- Personal/Sensitiveの既定CSV出力
-- Provider候補の空欄
-- 全10カテゴリと621項目の登録件数
+Personal、Sensitive、Secretは既定CSV出力を禁止する。Secretは将来も通常の調査対象に含めず、取得自体を許可する場合は別途セキュリティレビューを必須とする。CSV出力時はRegistryのdefault_exportだけでなく、ユーザー設定と最終出力ポリシーを再評価する。
 
-## 7. 変更容易性
+## 6. OS互換性
 
-初期版はRust静的定義とし、動的プラグインや外部メタデータ読み込みは導入しない。カテゴリ・項目の追加は定義ファイルの追加で行い、Registryが整合性を検証する。CSV列順や翻訳文はItemDefinitionとは別管理とする。
+OsTargetはWindows 10、Windows 11、Windows Server 2019/2022/2025を表す。OsSupportStatusはVerified、Conditional、Unsupported、Unverified。個別の互換性記録がない組み合わせは必ずUnverifiedとして扱い、Supportedと推定しない。
 
-## 8. 既知の制約
+初期マスターではOSごとの実機検証が未完了のため、全項目を一律Verifiedにはしない。API仕様・OSビルド・必要権限・Server構成の検証後にItemOsSupportを追加する。
 
-元マスターの型・単位・多重度・Provider候補は設計候補であり、Windows実機検証済みではない。Provider略号は候補として保持し、Windows APIの呼び出しコードやOS互換性を自動的に保証しない。型・単位の見直しは元マスターとRust定義の両方を更新し、テストで差分を検出する。
+## 7. Provider候補とOS対応の分離
 
-## 9. 次工程
+Provider候補はWIN/WMI/REG/COM/EVT/SCM/PDH/FS/PNP/WUA/NET/TPM/PRINT/SHELL/CPUID等の取得方式識別子。OS対応状況とは独立して管理する。候補技術が存在しても、そのOSでAPIが使えることや必要権限があることを保証しない。
 
-Provider BindingとOS Capability定義を追加し、各項目がどのProviderでどのWindowsバージョンから取得可能かを表現する。その後、Collector実装へ接続する。
+## 8. Registry検証
+
+起動時に以下を検証する。
+
+1. CategoryIdとItemIdの重複
+2. ItemDefinitionが参照するCategoryIdの存在
+3. Provider候補が空でないこと
+4. Secret/Personal/Sensitiveの既定出力禁止
+5. OS互換性レコードが登録済みItemIdを参照すること
+6. 同一ItemId・OsTargetの互換性レコード重複禁止
+
+## 9. テスト
+
+- 10カテゴリ・621項目の登録
+- 全項目のカテゴリ参照と翻訳キー
+- Route項目の登録
+- 機微情報の既定出力除外
+- Basic/Standard/Fullの絞り込み
+- 未検証OSをVerified扱いしない
+- 重複・未登録カテゴリ・不正なOS互換性記録の拒否
+
+## 10. 現時点の制約
+
+この段階では取得API、OS別対応表の実測値、実ProviderとのBinding、UI翻訳辞書は未実装。Provider候補は設計情報であり、取得機能完成の表示には使用しない。Windows実機テストとCI成功確認後に正式な互換性を確定する。
