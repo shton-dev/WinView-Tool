@@ -133,7 +133,7 @@ mod route_api {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(target_os = "windows", test))]
 fn is_default_route(destination: std::net::IpAddr, prefix_length: u8) -> bool {
     prefix_length == 0 && destination.is_unspecified()
 }
@@ -169,21 +169,48 @@ impl NetworkWmiProvider {
 
     #[cfg(target_os = "windows")]
     fn collect_windows(&self, request: &ProviderRequest) -> Result<ProviderResponse, ProviderError> {
-        let connection = wmi::WMIConnection::new().map_err(|e| ProviderError::Failed(e.to_string()))?;
-        let adapters = windows_impl::adapters(&connection).map_err(ProviderError::Failed)?;
-        let configs = windows_impl::configurations(&connection).map_err(ProviderError::Failed)?;
+        let at = Self::now();
+        let provider = self.id();
+        let mut items = Vec::new();
+        let adapter_requested = request.item_ids.iter().any(|item| !item.as_str().starts_with("route_"));
+        let (adapters, configs, adapter_error, config_error) = if adapter_requested {
+            match wmi::WMIConnection::new() {
+                Ok(connection) => {
+                    let (adapters, adapter_error) = match windows_impl::adapters(&connection) {
+                        Ok(rows) => (rows, None),
+                        Err(error) => (Vec::new(), Some(error)),
+                    };
+                    let (configs, config_error) = match windows_impl::configurations(&connection) {
+                        Ok(rows) => (rows, None),
+                        Err(error) => (Vec::new(), Some(error)),
+                    };
+                    (adapters, configs, adapter_error, config_error)
+                }
+                Err(error) => (Vec::new(), Vec::new(), Some(error.to_string()), Some(error.to_string())),
+            }
+        } else {
+            (Vec::new(), Vec::new(), None, None)
+        };
         let config_by_index: std::collections::BTreeMap<u32, _> = configs.into_iter().filter_map(|row| row.index.map(|i|(i,row))).collect();
-        let at = Self::now(); let provider = self.id(); let mut items = Vec::new();
-        for requested in &request.item_ids {
+        for requested in request.item_ids.iter().filter(|item| !item.as_str().starts_with("route_")) {
             let id = requested.as_str();
             if id == "dns_suffix" {
+                if config_by_index.is_empty() {
+                    items.push(Self::make_item(id, None, None, config_error.as_deref(), &provider, &at));
+                }
                 for (index, config) in &config_by_index {
                     let value = config.dns_domain.clone().filter(|v|!v.is_empty()).map(TypedValue::String);
                     items.push(Self::make_item(id, Some(InstanceId::new(format!("adapter_{index}")).unwrap()), value, None, &provider, &at));
                 }
                 continue;
             }
-            if adapters.is_empty() { items.push(Self::make_item(id,None,None,None,&provider,&at)); continue; }
+            if !adapters.iter().any(|adapter| adapter.index.is_some()) {
+                items.push(Self::make_item(id, None, None, adapter_error.as_deref(), &provider, &at));
+                continue;
+            }
+            let detail = if matches!(id, "network_adapter_mtu" | "ipv4_dhcp_enabled" | "dhcp_enabled" | "ipv4_subnet_mask" | "ipv4_prefix_length") {
+                config_error.as_deref()
+            } else { None };
             for adapter in &adapters {
                 let Some(index) = adapter.index else { continue; };
                 let config = config_by_index.get(&index);
@@ -202,13 +229,27 @@ impl NetworkWmiProvider {
                     "ipv4_prefix_length" => config.and_then(|v|v.ip_subnet.as_ref()).and_then(|m|m.iter().find_map(|s|Self::ipv4_mask_prefix(s))).map(TypedValue::UInt64),
                     _ => return Err(ProviderError::Unsupported),
                 };
-                items.push(Self::make_item(id,Some(InstanceId::new(format!("adapter_{index}")).unwrap()),value,None,&provider,&at));
+                items.push(Self::make_item(id,Some(InstanceId::new(format!("adapter_{index}")).unwrap()),value,detail,&provider,&at));
             }
         }
 
         let route_requested = request.item_ids.iter().any(|item| item.as_str().starts_with("route_"));
         if route_requested {
-            let routes = route_api::collect_routes().map_err(ProviderError::Failed)?;
+            let (routes, route_error) = match route_api::collect_routes() {
+                Ok(rows) => (rows, None),
+                Err(error) => (Vec::new(), Some(error)),
+            };
+            if routes.is_empty() {
+                for requested in request.item_ids.iter().filter(|item| item.as_str().starts_with("route_")) {
+                    let mut item = Self::make_item(requested.as_str(), None, None, route_error.as_deref(), &provider, &at);
+                    if let Some(error) = item.error.as_mut() {
+                        error.code = "NETWORK_ROUTE_QUERY_FAILED".into();
+                        error.domain = ErrorDomain::Win32;
+                        error.message_key = "collection.route_query_failed".into();
+                    }
+                    items.push(item);
+                }
+            }
             let mut ordinals = std::collections::BTreeMap::<(String, u32), usize>::new();
             for route in &routes {
                 let key = (route.family.to_string(), route.interface_index);
@@ -216,7 +257,7 @@ impl NetworkWmiProvider {
                 let instance = InstanceId::new(format!("route_{}_if{}_{}", route.family, route.interface_index, *ordinal))
                     .expect("route instance id is valid");
                 *ordinal += 1;
-                let default_route = route.prefix_length == 0 && route.destination.is_unspecified();
+                let default_route = is_default_route(route.destination, route.prefix_length);
                 for requested in request.item_ids.iter().filter(|item| item.as_str().starts_with("route_")) {
                     let id = requested.as_str();
                     let value = match id {
