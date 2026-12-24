@@ -2,9 +2,9 @@
 
 use std::{env, time::{SystemTime, UNIX_EPOCH}};
 use winview_core::{
-    CategoryId, CollectionErrorInfo, CollectionStatus, CollectedItem, ErrorDomain, InstanceId, ItemId,
-    Provider, ProviderCapabilities, ProviderContext, ProviderError, ProviderId,
-    ProviderRequest, ProviderResponse, TypedValue,
+    CategoryId, CollectionErrorInfo, CollectionStatus, CollectedItem, ErrorDomain, InstanceId,
+    ItemId, Provider, ProviderCapabilities, ProviderContext, ProviderError, ProviderId,
+    ProviderRequest, ProviderResponse, TypedValue, VersionValue,
 };
 
 pub struct WindowsSystemProvider;
@@ -19,7 +19,6 @@ fn memory_snapshot() -> Option<MemorySnapshot> {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
-    // GlobalMemoryStatusEx only writes to the caller-provided structure.
     unsafe { GlobalMemoryStatusEx(&mut status).ok()?; }
     Some(MemorySnapshot {
         total: status.ullTotalPhys,
@@ -27,7 +26,6 @@ fn memory_snapshot() -> Option<MemorySnapshot> {
         load_percent: status.dwMemoryLoad,
     })
 }
-
 #[cfg(not(target_os = "windows"))]
 fn memory_snapshot() -> Option<MemorySnapshot> { None }
 
@@ -36,10 +34,8 @@ fn uptime_ms() -> Option<u64> {
     use windows::Win32::System::SystemInformation::GetTickCount64;
     Some(unsafe { GetTickCount64() })
 }
-
 #[cfg(not(target_os = "windows"))]
 fn uptime_ms() -> Option<u64> { None }
-
 
 #[derive(Debug, Clone)]
 struct DriveSnapshot {
@@ -74,7 +70,8 @@ fn enumerate_drives() -> Vec<DriveSnapshot> {
         let filesystem = volume_ok.then(|| String::from_utf16_lossy(&fs_buf).trim_end_matches('\0').to_string());
         let (mut available_to_caller, mut total, mut total_free) = (0u64, 0u64, 0u64);
         let space_ok = unsafe {
-            GetDiskFreeSpaceExW(path, Some(&mut available_to_caller), Some(&mut total), Some(&mut total_free))
+            GetDiskFreeSpaceExW(path, Some(&mut available_to_caller as *mut u64),
+                Some(&mut total as *mut u64), Some(&mut total_free as *mut u64))
         }.is_ok();
         drives.push(DriveSnapshot {
             letter, drive_type, label, filesystem,
@@ -84,13 +81,66 @@ fn enumerate_drives() -> Vec<DriveSnapshot> {
     }
     drives
 }
-
 #[cfg(not(target_os = "windows"))]
 fn enumerate_drives() -> Vec<DriveSnapshot> { Vec::new() }
 
+#[cfg(target_os = "windows")]
+fn registry_string(subkey: windows::core::PCWSTR, value: windows::core::PCWSTR) -> Option<String> {
+    use windows::Win32::{Foundation::ERROR_SUCCESS, System::Registry::{
+        RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+    }};
+    let mut buffer = [0u16; 512];
+    let mut bytes = std::mem::size_of_val(&buffer) as u32;
+    let result = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, subkey, value, RRF_RT_REG_SZ, None,
+            Some(buffer.as_mut_ptr().cast()), Some(&mut bytes))
+    };
+    if result != ERROR_SUCCESS { return None; }
+    let units = (bytes as usize / 2).saturating_sub(1).min(buffer.len());
+    let text = String::from_utf16_lossy(&buffer[..units]).trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+#[cfg(not(target_os = "windows"))]
+fn registry_string(_: (), _: ()) -> Option<String> { None }
+
+#[cfg(target_os = "windows")]
+fn registry_dword(subkey: windows::core::PCWSTR, value: windows::core::PCWSTR) -> Option<u32> {
+    use windows::Win32::{Foundation::ERROR_SUCCESS, System::Registry::{
+        RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD,
+    }};
+    let mut data = 0u32;
+    let mut bytes = std::mem::size_of::<u32>() as u32;
+    let result = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, subkey, value, RRF_RT_REG_DWORD, None,
+            Some((&mut data as *mut u32).cast()), Some(&mut bytes))
+    };
+    (result == ERROR_SUCCESS && bytes == 4).then_some(data)
+}
+
+#[cfg(target_os = "windows")]
+struct OsSnapshot {
+    product_name: Option<String>, edition: Option<String>, current_version: Option<String>,
+    build: Option<u64>, revision: Option<u64>, install_date: Option<u64>,
+}
+#[cfg(target_os = "windows")]
+fn os_snapshot() -> OsSnapshot {
+    use windows::core::w;
+    const KEY: &str = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    let _ = KEY;
+    let subkey = w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+    OsSnapshot {
+        product_name: registry_string(subkey, w!("ProductName")),
+        edition: registry_string(subkey, w!("EditionID")),
+        current_version: registry_string(subkey, w!("CurrentVersion")),
+        build: registry_string(subkey, w!("CurrentBuildNumber"))
+            .and_then(|v| v.parse::<u64>().ok()),
+        revision: registry_dword(subkey, w!("UBR")).map(u64::from),
+        install_date: registry_dword(subkey, w!("InstallDate")).map(u64::from),
+    }
+}
+
 impl WindowsSystemProvider {
-    fn timestamp_utc() -> String {
-        let seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    fn format_timestamp(seconds: u64) -> String {
         let days = (seconds / 86_400) as i64;
         let day_seconds = seconds % 86_400;
         let z = days + 719_468;
@@ -107,6 +157,11 @@ impl WindowsSystemProvider {
         let minute = (day_seconds % 3_600) / 60;
         let second = day_seconds % 60;
         format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+    }
+
+    fn timestamp_utc() -> String {
+        let seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        Self::format_timestamp(seconds)
     }
 
     fn make_item(id: &str, value: Option<TypedValue>, instance: Option<InstanceId>, provider: &ProviderId, at: &str) -> CollectedItem {
@@ -130,8 +185,12 @@ impl Provider for WindowsSystemProvider {
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             supported_items: [
-                "os_name", "os_architecture", "computer_name", "system_processor_count",
-                "os_uptime", "memory_total", "memory_available", "memory_used", "memory_load",
+                "os_name", "os_edition", "os_version", "os_build", "os_build_revision",
+                "os_install_date", "os_last_boot", "os_architecture", "computer_name",
+                "system_processor_count", "os_uptime", "memory_total", "memory_available",
+                "memory_used", "memory_load", "drive_letter", "drive_label", "drive_type",
+                "drive_filesystem", "drive_total", "drive_free", "drive_used", "drive_usage",
+                "drive_ready",
             ].into_iter().map(|id| ItemId::new(id).unwrap()).collect(),
             requires_elevation: false, requires_service: None,
         }
@@ -139,14 +198,88 @@ impl Provider for WindowsSystemProvider {
 
     fn collect(&self, request: &ProviderRequest, _context: &ProviderContext) -> Result<ProviderResponse, ProviderError> {
         let provider = self.id();
-        let at = Self::timestamp_utc();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let at = Self::format_timestamp(now);
         let computer_name = env::var("COMPUTERNAME").ok().filter(|s| !s.trim().is_empty());
         let memory = memory_snapshot();
         let uptime = uptime_ms();
-        let mut items = Vec::with_capacity(request.item_ids.len());
+        #[cfg(target_os = "windows")]
+        let os = os_snapshot();
+        let need_drives = request.item_ids.iter().any(|id| id.as_str().starts_with("drive_"));
+        let drives = if need_drives { enumerate_drives() } else { Vec::new() };
+        let mut items = Vec::with_capacity(request.item_ids.len() + drives.len());
+
         for item_id in &request.item_ids {
-            let value = match item_id.as_str() {
-                "os_name" if cfg!(target_os = "windows") => Some(TypedValue::String("Microsoft Windows".into())),
+            let id = item_id.as_str();
+            if id.starts_with("drive_") {
+                for drive in &drives {
+                    let instance = InstanceId::new(drive.letter.to_ascii_lowercase().to_string()).unwrap();
+                    let value = match id {
+                        "drive_letter" => Some(TypedValue::String(format!("{}:", drive.letter))),
+                        "drive_label" => drive.label.clone().map(TypedValue::String),
+                        "drive_type" => Some(TypedValue::String(drive.drive_type.into())),
+                        "drive_filesystem" => drive.filesystem.clone().map(TypedValue::String),
+                        "drive_total" => drive.total.map(TypedValue::Bytes),
+                        "drive_free" => drive.free.map(TypedValue::Bytes),
+                        "drive_used" => drive.total.zip(drive.free).map(|(t, f)| TypedValue::Bytes(t.saturating_sub(f))),
+                        "drive_usage" => drive.total.zip(drive.free).filter(|(t, _)| *t > 0)
+                            .map(|(t, f)| TypedValue::Float64(((t.saturating_sub(f) as f64 / t as f64) * 100.0).clamp(0.0, 100.0))),
+                        "drive_ready" => Some(TypedValue::Boolean(drive.ready)),
+                        _ => return Err(ProviderError::Unsupported),
+                    };
+                    items.push(Self::make_item(id, value, Some(instance), &provider, &at));
+                }
+                continue;
+            }
+
+            let value = match id {
+                "os_name" => {
+                    #[cfg(target_os = "windows")]
+                    { os.product_name.clone().or_else(|| Some("Microsoft Windows".into())).map(TypedValue::String) }
+                    #[cfg(not(target_os = "windows"))]
+                    { None }
+                }
+                "os_edition" => {
+                    #[cfg(target_os = "windows")]
+                    { os.edition.clone().map(TypedValue::String) }
+                    #[cfg(not(target_os = "windows"))]
+                    { None }
+                }
+                "os_version" => {
+                    #[cfg(target_os = "windows")]
+                    {
+                        os.current_version.as_ref().zip(os.build)
+                            .and_then(|(v, b)| {
+                                let mut parts: Vec<u64> = v.split('.').filter_map(|p| p.parse().ok()).collect();
+                                parts.push(b);
+                                (!parts.is_empty()).then(|| TypedValue::Version(VersionValue {
+                                    display: parts.iter().map(u64::to_string).collect::<Vec<_>>().join("."),
+                                    parts,
+                                }))
+                            })
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    { None }
+                }
+                "os_build" => {
+                    #[cfg(target_os = "windows")]
+                    { os.build.map(TypedValue::UInt64) }
+                    #[cfg(not(target_os = "windows"))]
+                    { None }
+                }
+                "os_build_revision" => {
+                    #[cfg(target_os = "windows")]
+                    { os.revision.map(TypedValue::UInt64) }
+                    #[cfg(not(target_os = "windows"))]
+                    { None }
+                }
+                "os_install_date" => {
+                    #[cfg(target_os = "windows")]
+                    { os.install_date.map(|seconds| TypedValue::DateTime(Self::format_timestamp(seconds))) }
+                    #[cfg(not(target_os = "windows"))]
+                    { None }
+                }
+                "os_last_boot" => uptime.map(|ms| TypedValue::DateTime(Self::format_timestamp(now.saturating_sub(ms / 1000)))),
                 "os_architecture" => Some(TypedValue::String(env::consts::ARCH.into())),
                 "computer_name" => computer_name.clone().map(TypedValue::String),
                 "system_processor_count" => std::thread::available_parallelism().ok()
@@ -158,7 +291,7 @@ impl Provider for WindowsSystemProvider {
                 "memory_load" => memory.map(|m| TypedValue::Float64(f64::from(m.load_percent))),
                 _ => return Err(ProviderError::Unsupported),
             };
-            items.push(Self::make_item(item_id.as_str(), value, None, &provider, &at));
+            items.push(Self::make_item(id, value, None, &provider, &at));
         }
         Ok(ProviderResponse { items })
     }
@@ -177,6 +310,11 @@ mod tests {
         let value = WindowsSystemProvider::timestamp_utc();
         assert!(value.ends_with('Z'));
         assert_eq!(value.len(), 20);
+    }
+
+    #[test]
+    fn unix_timestamp_conversion_is_stable() {
+        assert_eq!(WindowsSystemProvider::format_timestamp(0), "1970-01-01T00:00:00Z");
     }
 
     #[test]

@@ -3,7 +3,7 @@ use winview_core::{
     Provider, ProviderContext, ProviderError, ProviderId, ProviderRegistry, ProviderRequest,
 };
 
-/// PCカテゴリの基本情報とドライブ情報を取得するCollector。
+/// PCカテゴリの基本情報、OS詳細、メモリ、ドライブ情報を取得するCollector。
 pub struct PcCollector { provider_id: ProviderId, item_ids: Vec<ItemId> }
 
 impl Default for PcCollector {
@@ -11,10 +11,12 @@ impl Default for PcCollector {
         Self {
             provider_id: ProviderId::new("windows_system").expect("static provider id"),
             item_ids: [
-                "os_name", "os_architecture", "computer_name", "system_processor_count",
-                "os_uptime", "memory_total", "memory_available", "memory_used", "memory_load",
-                "drive_letter", "drive_label", "drive_type", "drive_filesystem",
-                "drive_total", "drive_free", "drive_used", "drive_usage", "drive_ready",
+                "os_name", "os_edition", "os_version", "os_build", "os_build_revision",
+                "os_install_date", "os_last_boot", "os_architecture", "computer_name",
+                "system_processor_count", "os_uptime", "memory_total", "memory_available",
+                "memory_used", "memory_load", "drive_letter", "drive_label", "drive_type",
+                "drive_filesystem", "drive_total", "drive_free", "drive_used", "drive_usage",
+                "drive_ready",
             ].into_iter().map(|id| ItemId::new(id).expect("static item id")).collect(),
         }
     }
@@ -56,16 +58,18 @@ mod tests {
         fn id(&self) -> ProviderId { ProviderId::new("windows_system").unwrap() }
         fn capabilities(&self) -> ProviderCapabilities { ProviderCapabilities::default() }
         fn collect(&self, request: &ProviderRequest, _: &ProviderContext) -> Result<ProviderResponse, ProviderError> {
-            assert_eq!(request.item_ids.len(), 18);
+            assert_eq!(request.item_ids.len(), 24);
             Ok(ProviderResponse::default())
         }
     }
 
     #[test]
-    fn requests_pc_memory_and_drive_fields() {
+    fn requests_os_memory_and_drive_fields() {
         let collector = PcCollector::new();
         assert_eq!(collector.category_id().as_str(), "pc");
-        assert!(collector.requested_items().iter().any(|id| id.as_str() == "drive_total"));
+        for id in ["os_edition", "os_build", "os_build_revision", "memory_total", "drive_total"] {
+            assert!(collector.requested_items().iter().any(|item| item.as_str() == id));
+        }
         let mut registry = ProviderRegistry::default();
         registry.register(Arc::new(FakePcProvider)).unwrap();
         assert!(collector.collect(&ProviderContext::default(), &registry).unwrap().is_empty());
