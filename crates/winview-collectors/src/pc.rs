@@ -17,10 +17,11 @@ impl Default for PcCollector {
             windows_item_ids:[
                 "os_name","os_edition","os_version","os_build","os_build_revision","os_install_date",
                 "os_last_boot","os_architecture","computer_name","system_processor_count","os_uptime",
+                "power_source","battery_present","system_boot_mode",
                 "memory_total","memory_available","memory_used","memory_load","drive_letter","drive_label",
                 "drive_type","drive_filesystem","drive_total","drive_free","drive_used","drive_usage","drive_ready",
             ].into_iter().map(|s|ItemId::new(s).expect("static item id")).collect(),
-            wmi_item_ids:["manufacturer","model","system_type","bios_manufacturer","bios_version","bios_release_date"]
+            wmi_item_ids:["manufacturer","model","system_type","bios_manufacturer","bios_version","bios_release_date",\n                "display_name","display_resolution","display_refresh_rate","display_adapter",\n                "gpu_name","gpu_vendor","gpu_driver_version",\n                "battery_status","battery_percent","battery_full_capacity","battery_design_capacity","system_hypervisor"]
                 .into_iter().map(|s|ItemId::new(s).expect("static item id")).collect(),
         }
     }
@@ -73,8 +74,8 @@ mod tests {
             assert!(collector.requested_items().iter().any(|item|item.as_str()==id));
         }
         let mut registry=ProviderRegistry::default();
-        registry.register(Arc::new(FakeProvider{id:ProviderId::new("windows_system").unwrap(),expected:24})).unwrap();
-        registry.register(Arc::new(FakeProvider{id:ProviderId::new("wmi_hardware").unwrap(),expected:6})).unwrap();
+        registry.register(Arc::new(FakeProvider{id:ProviderId::new("windows_system").unwrap(),expected:27})).unwrap();
+        registry.register(Arc::new(FakeProvider{id:ProviderId::new("wmi_hardware").unwrap(),expected:17})).unwrap();
         assert!(collector.collect(&ProviderContext::default(),&registry).unwrap().is_empty());
     }
     #[test]

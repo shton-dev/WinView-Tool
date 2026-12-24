@@ -1,23 +1,32 @@
 //! WMI専用Provider。COM接続・クエリ・型変換を他Providerから分離する。
 use std::time::{SystemTime, UNIX_EPOCH};
 use winview_core::{
-    CategoryId, CollectionErrorInfo, CollectionStatus, CollectedItem, ErrorDomain,
+    CategoryId, CollectionErrorInfo, CollectionStatus, CollectedItem, ErrorDomain, InstanceId,
     ItemId, Provider, ProviderCapabilities, ProviderContext, ProviderError, ProviderId,
     ProviderRequest, ProviderResponse, TypedValue,
 };
+
 pub struct WmiHardwareProvider;
-const ITEMS: &[&str] = &["manufacturer","model","system_type","bios_manufacturer","bios_version","bios_release_date"];
+const ITEMS: &[&str] = &[
+    "manufacturer", "model", "system_type", "bios_manufacturer", "bios_version", "bios_release_date",
+    "display_name", "display_resolution", "display_refresh_rate", "display_adapter",
+    "gpu_name", "gpu_vendor", "gpu_driver_version",
+    "battery_status", "battery_percent", "battery_full_capacity", "battery_design_capacity",
+    "system_hypervisor",
+];
 
 #[cfg(target_os = "windows")]
 mod windows_impl {
     use serde::Deserialize;
     use wmi::WMIConnection;
+
     #[derive(Debug, Deserialize)]
     #[serde(rename_all = "PascalCase")]
     pub struct ComputerSystemRecord {
         pub manufacturer: Option<String>,
         pub model: Option<String>,
         pub system_type: Option<String>,
+        pub hypervisor_present: Option<bool>,
     }
     #[derive(Debug, Deserialize)]
     pub struct BiosRecord {
@@ -28,13 +37,57 @@ mod windows_impl {
         #[serde(rename = "ReleaseDate")]
         pub release_date: Option<String>,
     }
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    pub struct VideoControllerRecord {
+        pub name: Option<String>,
+        pub adapter_compatibility: Option<String>,
+        pub driver_version: Option<String>,
+        pub current_horizontal_resolution: Option<u32>,
+        pub current_vertical_resolution: Option<u32>,
+        pub current_refresh_rate: Option<u32>,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    pub struct DesktopMonitorRecord {
+        pub name: Option<String>,
+        pub screen_width: Option<u32>,
+        pub screen_height: Option<u32>,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    pub struct BatteryRecord {
+        pub name: Option<String>,
+        pub battery_status: Option<u16>,
+        pub estimated_charge_remaining: Option<u16>,
+        pub design_capacity: Option<u32>,
+        pub full_charge_capacity: Option<u32>,
+    }
+
     pub fn collect_system(con: &WMIConnection) -> Result<Option<ComputerSystemRecord>, String> {
-        con.raw_query::<ComputerSystemRecord>("SELECT Manufacturer, Model, SystemType FROM Win32_ComputerSystem")
-            .map(|mut rows| rows.pop()).map_err(|e| e.to_string())
+        con.raw_query::<ComputerSystemRecord>(
+            "SELECT Manufacturer, Model, SystemType, HypervisorPresent FROM Win32_ComputerSystem"
+        ).map(|mut rows| rows.pop()).map_err(|e| e.to_string())
     }
     pub fn collect_bios(con: &WMIConnection) -> Result<Option<BiosRecord>, String> {
-        con.raw_query::<BiosRecord>("SELECT Manufacturer, SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS")
-            .map(|mut rows| rows.pop()).map_err(|e| e.to_string())
+        con.raw_query::<BiosRecord>(
+            "SELECT Manufacturer, SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS"
+        ).map(|mut rows| rows.pop()).map_err(|e| e.to_string())
+    }
+    pub fn collect_video(con: &WMIConnection) -> Result<Vec<VideoControllerRecord>, String> {
+        con.raw_query::<VideoControllerRecord>(
+            "SELECT Name, AdapterCompatibility, DriverVersion, CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate FROM Win32_VideoController"
+        ).map_err(|e| e.to_string())
+    }
+    pub fn collect_monitors(con: &WMIConnection) -> Result<Vec<DesktopMonitorRecord>, String> {
+        con.raw_query::<DesktopMonitorRecord>(
+            "SELECT Name, ScreenWidth, ScreenHeight FROM Win32_DesktopMonitor"
+        ).map_err(|e| e.to_string())
+    }
+    pub fn collect_batteries(con: &WMIConnection) -> Result<Vec<BatteryRecord>, String> {
+        con.raw_query::<BatteryRecord>(
+            "SELECT Name, BatteryStatus, EstimatedChargeRemaining, DesignCapacity, FullChargeCapacity FROM Win32_Battery"
+        ).map_err(|e| e.to_string())
     }
 }
 
@@ -55,8 +108,6 @@ impl WmiHardwareProvider {
         format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
             day_seconds / 3600, (day_seconds % 3600) / 60, day_seconds % 60)
     }
-
-    /// DMTF datetime (YYYYMMDDHHMMSS.mmmmmm+/-UUU)をUTCへ変換する。
     fn parse_dmtf_datetime(value: &str) -> Option<String> {
         let b = value.as_bytes();
         if b.len()!=25 || b[14]!=b'.' || !matches!(b[21],b'+'|b'-') { return None; }
@@ -74,8 +125,7 @@ impl WmiHardwareProvider {
         let utc=local-signed*60;
         (utc>=0).then(||Self::format_timestamp(utc as u64))
     }
-
-    fn item(id:&str,value:Option<TypedValue>,detail:Option<String>,provider:&ProviderId,at:&str)->CollectedItem {
+    fn item(id:&str, instance:Option<InstanceId>, value:Option<TypedValue>, detail:Option<String>, provider:&ProviderId, at:&str)->CollectedItem {
         let (status,error)=match (&value,detail) {
             (Some(_),_) => (CollectionStatus::Success,None),
             (None,Some(detail)) => (CollectionStatus::Error,Some(CollectionErrorInfo {
@@ -89,8 +139,15 @@ impl WmiHardwareProvider {
         };
         CollectedItem {
             category_id:CategoryId::new("pc").unwrap(),item_id:ItemId::new(id).unwrap(),
-            instance_id:None,value,status,source:provider.clone(),collected_at:at.into(),
+            instance_id:instance,value,status,source:provider.clone(),collected_at:at.into(),
             duration_ms:None,error,
+        }
+    }
+    fn battery_status(code:u16)->&'static str {
+        match code {
+            1=>"other",2=>"unknown",3=>"fully_charged",4=>"low",5=>"critical",
+            6=>"charging",7=>"charging_high",8=>"charging_low",9=>"charging_critical",
+            10=>"undefined",11=>"partially_charged",_=>"unknown",
         }
     }
     fn now()->String {
@@ -106,44 +163,139 @@ impl Provider for WmiHardwareProvider {
     }
     fn collect(&self,request:&ProviderRequest,_:&ProviderContext)->Result<ProviderResponse,ProviderError> {
         if request.item_ids.iter().any(|id|!ITEMS.contains(&id.as_str())) { return Err(ProviderError::Unsupported); }
-        let need_sys=request.item_ids.iter().any(|i|matches!(i.as_str(),"manufacturer"|"model"|"system_type"));
-        let need_bios=request.item_ids.iter().any(|i|matches!(i.as_str(),"bios_manufacturer"|"bios_version"|"bios_release_date"));
-        let mut sys_error=None; let mut bios_error=None;
+        let wants=|keys:&[&str]|request.item_ids.iter().any(|id|keys.contains(&id.as_str()));
+        let need_sys=wants(&["manufacturer","model","system_type","system_hypervisor"]);
+        let need_bios=wants(&["bios_manufacturer","bios_version","bios_release_date"]);
+        let need_video=wants(&["display_resolution","display_refresh_rate","display_adapter","gpu_name","gpu_vendor","gpu_driver_version"]);
+        let need_monitors=wants(&["display_name"]);
+        let need_battery=wants(&["battery_status","battery_percent","battery_full_capacity","battery_design_capacity"]);
+        let mut errors=std::collections::BTreeMap::<&str,String>::new();
         #[cfg(target_os="windows")]
-        let (system,bios)={
-            if !need_sys && !need_bios {(None,None)} else {
+        let (system,bios,videos,monitors,batteries)={
+            if !need_sys&&!need_bios&&!need_video&&!need_monitors&&!need_battery {
+                (None,None,Vec::new(),Vec::new(),Vec::new())
+            } else {
                 match wmi::WMIConnection::new() {
-                    Err(e)=>{let msg=e.to_string();sys_error=need_sys.then(||msg.clone());bios_error=need_bios.then_some(msg);(None,None)}
+                    Err(e)=>{
+                        let msg=e.to_string();
+                        for (needed,key) in [(need_sys,"system"),(need_bios,"bios"),(need_video,"video"),(need_monitors,"monitor"),(need_battery,"battery")] {
+                            if needed { errors.insert(key,msg.clone()); }
+                        }
+                        (None,None,Vec::new(),Vec::new(),Vec::new())
+                    }
                     Ok(con)=>{
-                        let sys=if need_sys {match windows_impl::collect_system(&con){Ok(v)=>v,Err(e)=>{sys_error=Some(e);None}}} else {None};
-                        let bios=if need_bios {match windows_impl::collect_bios(&con){Ok(v)=>v,Err(e)=>{bios_error=Some(e);None}}} else {None};
-                        (sys,bios)
+                        let system=if need_sys { match windows_impl::collect_system(&con){Ok(v)=>v,Err(e)=>{errors.insert("system",e);None}} }else{None};
+                        let bios=if need_bios { match windows_impl::collect_bios(&con){Ok(v)=>v,Err(e)=>{errors.insert("bios",e);None}} }else{None};
+                        let videos=if need_video { match windows_impl::collect_video(&con){Ok(v)=>v,Err(e)=>{errors.insert("video",e);Vec::new()}} }else{Vec::new()};
+                        let monitors=if need_monitors { match windows_impl::collect_monitors(&con){Ok(v)=>v,Err(e)=>{errors.insert("monitor",e);Vec::new()}} }else{Vec::new()};
+                        let batteries=if need_battery { match windows_impl::collect_batteries(&con){Ok(v)=>v,Err(e)=>{errors.insert("battery",e);Vec::new()}} }else{Vec::new()};
+                        (system,bios,videos,monitors,batteries)
                     }
                 }
             }
         };
         #[cfg(not(target_os="windows"))]
-        let (system,bios):(Option<()>,Option<()>)={
-            sys_error=need_sys.then(||"WMIはWindowsでのみ利用できます".into());
-            bios_error=need_bios.then(||"WMIはWindowsでのみ利用できます".into());
-            (None,None)
+        let (system,bios,videos,monitors,batteries):(Option<()>,Option<()>,Vec<()>,Vec<()>,Vec<()>)={
+            for (needed,key) in [(need_sys,"system"),(need_bios,"bios"),(need_video,"video"),(need_monitors,"monitor"),(need_battery,"battery")] {
+                if needed { errors.insert(key,"WMIはWindowsでのみ利用できます".into()); }
+            }
+            (None,None,Vec::new(),Vec::new(),Vec::new())
         };
         let at=Self::now(); let provider=self.id(); let mut items=Vec::new();
         for id in &request.item_ids {
             let key=id.as_str();
-            #[cfg(target_os="windows")]
-            let (value,detail)=match key {
-                "manufacturer"=>(system.as_ref().and_then(|r|r.manufacturer.clone()).map(TypedValue::String),sys_error.clone()),
-                "model"=>(system.as_ref().and_then(|r|r.model.clone()).map(TypedValue::String),sys_error.clone()),
-                "system_type"=>(system.as_ref().and_then(|r|r.system_type.clone()).map(TypedValue::String),sys_error.clone()),
-                "bios_manufacturer"=>(bios.as_ref().and_then(|r|r.manufacturer.clone()).map(TypedValue::String),bios_error.clone()),
-                "bios_version"=>(bios.as_ref().and_then(|r|r.smbios_bios_version.clone()).map(TypedValue::String),bios_error.clone()),
-                "bios_release_date"=>(bios.as_ref().and_then(|r|r.release_date.as_deref()).and_then(Self::parse_dmtf_datetime).map(TypedValue::DateTime),bios_error.clone()),
+            match key {
+                "manufacturer"|"model"|"system_type"|"system_hypervisor" => {
+                    #[cfg(target_os="windows")]
+                    let value=system.as_ref().and_then(|r|match key {
+                        "manufacturer"=>r.manufacturer.clone().map(TypedValue::String),
+                        "model"=>r.model.clone().map(TypedValue::String),
+                        "system_type"=>r.system_type.clone().map(TypedValue::String),
+                        "system_hypervisor"=>r.hypervisor_present.map(TypedValue::Boolean),
+                        _=>None,
+                    });
+                    #[cfg(not(target_os="windows"))]
+                    let value:Option<TypedValue>=None;
+                    items.push(Self::item(key,None,value,errors.get("system").cloned(),&provider,&at));
+                }
+                "bios_manufacturer"|"bios_version"|"bios_release_date" => {
+                    #[cfg(target_os="windows")]
+                    let value=bios.as_ref().and_then(|r|match key {
+                        "bios_manufacturer"=>r.manufacturer.clone().map(TypedValue::String),
+                        "bios_version"=>r.smbios_bios_version.clone().map(TypedValue::String),
+                        "bios_release_date"=>r.release_date.as_deref().and_then(Self::parse_dmtf_datetime).map(TypedValue::DateTime),
+                        _=>None,
+                    });
+                    #[cfg(not(target_os="windows"))]
+                    let value:Option<TypedValue>=None;
+                    items.push(Self::item(key,None,value,errors.get("bios").cloned(),&provider,&at));
+                }
+                "display_name" => {
+                    #[cfg(target_os="windows")]
+                    if monitors.is_empty() {
+                        items.push(Self::item(key,None,None,errors.get("monitor").cloned(),&provider,&at));
+                    } else {
+                        for (index,row) in monitors.iter().enumerate() {
+                            items.push(Self::item(key,Some(InstanceId::new(format!("monitor_{index}")).unwrap()),
+                                row.name.clone().map(TypedValue::String),errors.get("monitor").cloned(),&provider,&at));
+                        }
+                    }
+                    #[cfg(not(target_os="windows"))]
+                    items.push(Self::item(key,None,None,errors.get("monitor").cloned(),&provider,&at));
+                }
+                "display_resolution" => {
+                    #[cfg(target_os="windows")]
+                    if monitors.is_empty() {
+                        items.push(Self::item(key,None,None,errors.get("monitor").cloned(),&provider,&at));
+                    } else {
+                        for (index,row) in monitors.iter().enumerate() {
+                            let value=row.screen_width.zip(row.screen_height).map(|(w,h)|TypedValue::String(format!("{w}x{h}")));
+                            items.push(Self::item(key,Some(InstanceId::new(format!("monitor_{index}")).unwrap()),value,errors.get("monitor").cloned(),&provider,&at));
+                        }
+                    }
+                    #[cfg(not(target_os="windows"))]
+                    items.push(Self::item(key,None,None,errors.get("monitor").cloned(),&provider,&at));
+                }
+                "display_refresh_rate"|"display_adapter"|"gpu_name"|"gpu_vendor"|"gpu_driver_version" => {
+                    #[cfg(target_os="windows")]
+                    if videos.is_empty() {
+                        items.push(Self::item(key,None,None,errors.get("video").cloned(),&provider,&at));
+                    } else {
+                        for (index,row) in videos.iter().enumerate() {
+                            let value=match key {
+                                "display_refresh_rate"=>row.current_refresh_rate.filter(|v|*v>0).map(|v|TypedValue::Float64(f64::from(v))),
+                                "display_adapter"|"gpu_name"=>row.name.clone().map(TypedValue::String),
+                                "gpu_vendor"=>row.adapter_compatibility.clone().map(TypedValue::String),
+                                "gpu_driver_version"=>row.driver_version.clone().map(TypedValue::String),
+                                _=>None,
+                            };
+                            items.push(Self::item(key,Some(InstanceId::new(format!("gpu_{index}")).unwrap()),value,errors.get("video").cloned(),&provider,&at));
+                        }
+                    }
+                    #[cfg(not(target_os="windows"))]
+                    items.push(Self::item(key,None,None,errors.get("video").cloned(),&provider,&at));
+                }
+                "battery_status"|"battery_percent"|"battery_full_capacity"|"battery_design_capacity" => {
+                    #[cfg(target_os="windows")]
+                    if batteries.is_empty() {
+                        items.push(Self::item(key,None,None,errors.get("battery").cloned(),&provider,&at));
+                    } else {
+                        for (index,row) in batteries.iter().enumerate() {
+                            let value=match key {
+                                "battery_status"=>row.battery_status.map(|v|TypedValue::String(Self::battery_status(v).into())),
+                                "battery_percent"=>row.estimated_charge_remaining.filter(|v|*v<=100).map(|v|TypedValue::Float64(f64::from(v))),
+                                "battery_full_capacity"=>row.full_charge_capacity.map(|v|TypedValue::UInt64(u64::from(v))),
+                                "battery_design_capacity"=>row.design_capacity.map(|v|TypedValue::UInt64(u64::from(v))),
+                                _=>None,
+                            };
+                            items.push(Self::item(key,Some(InstanceId::new(format!("battery_{index}")).unwrap()),value,errors.get("battery").cloned(),&provider,&at));
+                        }
+                    }
+                    #[cfg(not(target_os="windows"))]
+                    items.push(Self::item(key,None,None,errors.get("battery").cloned(),&provider,&at));
+                }
                 _=>return Err(ProviderError::Unsupported),
-            };
-            #[cfg(not(target_os="windows"))]
-            let (value,detail):(Option<TypedValue>,Option<String>)=(None,if matches!(key,"manufacturer"|"model"|"system_type"){sys_error.clone()}else{bios_error.clone()});
-            items.push(Self::item(key,value,detail,&provider,&at));
+            }
         }
         Ok(ProviderResponse{items})
     }
@@ -161,5 +313,10 @@ mod tests {
     fn rejects_invalid_dmtf_datetime() {
         assert_eq!(WmiHardwareProvider::parse_dmtf_datetime("**************.******+***"),None);
         assert_eq!(WmiHardwareProvider::parse_dmtf_datetime("20240102123456.000000+9999"),None);
+    }
+    #[test]
+    fn battery_status_codes_have_stable_labels() {
+        assert_eq!(WmiHardwareProvider::battery_status(3),"fully_charged");
+        assert_eq!(WmiHardwareProvider::battery_status(6),"charging");
     }
 }

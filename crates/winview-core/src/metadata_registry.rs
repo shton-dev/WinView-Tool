@@ -155,7 +155,7 @@ mod tests {
     fn built_in_master_contains_all_ten_categories_and_621_items() {
         let registry = builtin_registry().unwrap();
         assert_eq!(registry.category_count(), 10);
-        assert_eq!(registry.item_count(), 624);
+        assert_eq!(registry.item_count(), 627);
     }
 
     #[test]

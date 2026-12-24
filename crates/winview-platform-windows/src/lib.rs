@@ -141,6 +141,39 @@ fn os_snapshot() -> OsSnapshot {
     }
 }
 
+
+#[cfg(target_os = "windows")]
+#[derive(Debug, Clone)]
+struct PowerSnapshot { source: Option<String>, battery_present: Option<bool> }
+
+#[cfg(target_os = "windows")]
+fn power_snapshot() -> Option<PowerSnapshot> {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut status = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut status).ok()?; }
+    let source = match status.ACLineStatus {
+        0 => Some("battery".to_string()),
+        1 => Some("ac".to_string()),
+        _ => None,
+    };
+    let battery_present = match status.BatteryFlag {
+        255 => None,
+        flag if flag & 128 != 0 => Some(false),
+        _ => Some(true),
+    };
+    Some(PowerSnapshot { source, battery_present })
+}
+
+#[cfg(target_os = "windows")]
+fn boot_mode() -> Option<String> {
+    use windows::core::w;
+    match registry_dword(w!("SYSTEM\\CurrentControlSet\\Control"), w!("PEFirmwareType"))? {
+        1 => Some("bios".into()),
+        2 => Some("uefi".into()),
+        _ => None,
+    }
+}
+
 impl WindowsSystemProvider {
     fn format_timestamp(seconds: u64) -> String {
         let days = (seconds / 86_400) as i64;
@@ -189,8 +222,9 @@ impl Provider for WindowsSystemProvider {
             supported_items: [
                 "os_name", "os_edition", "os_version", "os_build", "os_build_revision",
                 "os_install_date", "os_last_boot", "os_architecture", "computer_name",
+                "power_source", "battery_present", "system_boot_mode",
                 "system_processor_count", "os_uptime", "memory_total", "memory_available",
-                "memory_used", "memory_load", "drive_letter", "drive_label", "drive_type",
+                "memory_used", "memory_load", "drive_letter", "power_source", "battery_present", "system_boot_mode", "drive_label", "drive_type",
                 "drive_filesystem", "drive_total", "drive_free", "drive_used", "drive_usage",
                 "drive_ready",
             ].into_iter().map(|id| ItemId::new(id).unwrap()).collect(),
@@ -205,6 +239,11 @@ impl Provider for WindowsSystemProvider {
         let computer_name = env::var("COMPUTERNAME").ok().filter(|s| !s.trim().is_empty());
         let memory = memory_snapshot();
         let uptime = uptime_ms();
+        #[cfg(target_os = "windows")]
+        let power = power_snapshot();
+        #[cfg(target_os = "windows")]
+        let boot_mode = boot_mode();
+
         #[cfg(target_os = "windows")]
         let os = os_snapshot();
         let need_drives = request.item_ids.iter().any(|id| id.as_str().starts_with("drive_"));
@@ -283,6 +322,25 @@ impl Provider for WindowsSystemProvider {
                 }
                 "os_last_boot" => uptime.map(|ms| TypedValue::DateTime(Self::format_timestamp(now.saturating_sub(ms / 1000)))),
                 "os_architecture" => Some(TypedValue::String(env::consts::ARCH.into())),
+                "power_source" => {
+                    #[cfg(target_os = "windows")]
+                    { power.as_ref().and_then(|p| p.source.clone()).map(TypedValue::String) }
+                    #[cfg(not(target_os = "windows"))]
+                    { None }
+                }
+                "battery_present" => {
+                    #[cfg(target_os = "windows")]
+                    { power.as_ref().and_then(|p| p.battery_present).map(TypedValue::Boolean) }
+                    #[cfg(not(target_os = "windows"))]
+                    { None }
+                }
+                "system_boot_mode" => {
+                    #[cfg(target_os = "windows")]
+                    { boot_mode.clone().map(TypedValue::String) }
+                    #[cfg(not(target_os = "windows"))]
+                    { None }
+                }
+
                 "computer_name" => computer_name.clone().map(TypedValue::String),
                 "system_processor_count" => std::thread::available_parallelism().ok()
                     .map(|count| TypedValue::UInt64(count.get() as u64)),

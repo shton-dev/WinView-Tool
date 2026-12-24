@@ -22,7 +22,7 @@ const ITEMS: &[(&str, &str, &str, &str, &str, &str, &str, bool, &str)] = &[
     ("pc", "workgroup", "String", "Single", "S", "SystemInfo", "-", true, "WIN"),
     ("pc", "manufacturer", "String", "Single", "B", "SystemInfo", "-", true, "WMI"),
     ("pc", "model", "String", "Single", "B", "SystemInfo", "-", true, "WMI"),
-    ("pc", "system_type", "String", "Single", "B", "SystemInfo", "-", true, "WMI"),
+    ("pc", "system_type", "String", "Single", "B", "SystemInfo", "-", true, "WMI"),\n    ("pc", "gpu_name", "String", "Multiple", "S", "SystemInfo", "-", true, "WMI"),\n    ("pc", "gpu_vendor", "String", "Multiple", "S", "SystemInfo", "-", true, "WMI"),\n    ("pc", "gpu_driver_version", "String", "Multiple", "S", "SystemInfo", "-", true, "WMI"),
     ("pc", "bios_manufacturer", "String", "Single", "B", "SystemInfo", "-", true, "WMI"),
     ("pc", "bios_version", "String", "Single", "B", "SystemInfo", "-", true, "WMI"),
     ("pc", "bios_release_date", "DateTime", "Single", "S", "SystemInfo", "-", true, "WMI"),
