@@ -1,0 +1,50 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - name: リポジトリを取得
+        uses: actions/checkout@v4
+
+      - name: Rustをセットアップ
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Node.jsをセットアップ
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Rustフォーマット確認
+        run: cargo fmt --all -- --check
+
+      - name: Rust静的解析
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Rustテスト
+        run: cargo test --workspace
+
+      - name: npm依存関係をインストール
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript型チェック
+        run: npm run typecheck
+
+      - name: フロントエンドビルド
+        run: npm run build
+
+      - name: Tauriアプリをビルド
+        run: npm run tauri -- build --no-bundle

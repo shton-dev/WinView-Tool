@@ -1,0 +1,9 @@
+[package]
+name = "winview-export-csv"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+winview-core = { path = "../winview-core" }
+csv = "1"

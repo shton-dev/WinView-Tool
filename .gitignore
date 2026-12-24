@@ -1,0 +1,31 @@
+# Rust
+/target
+**/target
+**/*.rs.bk
+
+# Node / Vite
+/node_modules
+/dist
+
+# Tauri
+/src-tauri/target
+/src-tauri/gen/schemas
+
+# IDE
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local environment
+.env
+.env.*
+!.env.example
+
+# Logs and temporary files
+*.log
+*.tmp

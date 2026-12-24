@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/winview-core",
+  "crates/winview-collectors",
+  "crates/winview-platform-windows",
+  "crates/winview-export-csv",
+  "src-tauri"
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"

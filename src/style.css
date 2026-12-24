@@ -1,0 +1,60 @@
+:root {
+  font-family: "Segoe UI", "Yu Gothic UI", sans-serif;
+  color: #20242b;
+  background: #f4f6f9;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-width: 760px;
+  min-height: 100vh;
+}
+
+.shell {
+  width: min(1120px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: 36px 0;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 24px;
+  border-bottom: 1px solid #d9dee7;
+}
+
+.eyebrow {
+  margin: 0 0 8px;
+  color: #64748b;
+  font-size: 11px;
+  letter-spacing: .12em;
+}
+
+h1 { margin: 0; font-size: 28px; }
+.version { color: #64748b; font-size: 12px; }
+
+.welcome {
+  margin-top: 32px;
+  padding: 28px;
+  border: 1px solid #d9dee7;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.welcome h2 { margin-top: 0; }
+.welcome p { color: #596579; }
+output { display: block; margin-top: 20px; font-size: 13px; }
+output[data-state="success"] { color: #18794e; }
+output[data-state="error"] { color: #b42318; }
+
+@media (prefers-color-scheme: dark) {
+  :root { color: #e5e7eb; background: #171a20; }
+  .header { border-color: #343b48; }
+  .eyebrow, .version, .welcome p { color: #aab4c4; }
+  .welcome { background: #202630; border-color: #343b48; }
+}

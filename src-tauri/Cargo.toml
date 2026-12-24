@@ -1,0 +1,15 @@
+[package]
+name = "winview-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+winview-core = { path = "../crates/winview-core" }
+winview-collectors = { path = "../crates/winview-collectors" }
+winview-platform-windows = { path = "../crates/winview-platform-windows" }
+winview-export-csv = { path = "../crates/winview-export-csv" }
