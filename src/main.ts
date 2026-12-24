@@ -1,11 +1,22 @@
 import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
 
-const app = document.querySelector<HTMLDivElement>("#app");
+type TypedValue = { type: string; value: unknown };
+type CollectionError = { code: string; message_key: string; detail?: string | null };
+type CollectedItem = {
+  category_id: string;
+  item_id: string;
+  instance_id: string | null;
+  value: TypedValue | null;
+  status: string;
+  source: string;
+  collected_at: string;
+  duration_ms: number | null;
+  error: CollectionError | null;
+};
 
-if (!app) {
-  throw new Error("アプリケーションのルート要素が見つかりません。");
-}
+const app = document.querySelector<HTMLDivElement>("#app");
+if (!app) throw new Error("アプリケーションのルート要素が見つかりません。");
 
 app.innerHTML = `
   <main class="shell">
@@ -13,30 +24,185 @@ app.innerHTML = `
       <div>
         <p class="eyebrow">WINDOWS SYSTEM INFORMATION & DIAGNOSTICS</p>
         <h1>WinView Tool</h1>
+        <p class="subtitle">Windows総合調査ツール</p>
       </div>
-      <span class="version">初期開発版</span>
+      <span class="version">開発版 0.1.0</span>
     </header>
-    <section class="welcome">
-      <h2>Windows総合調査ツール</h2>
-      <p>調査エンジンの初期化を確認しています。</p>
-      <output id="runtime-status" aria-live="polite">Rustとの接続を確認中...</output>
+
+    <section class="toolbar" aria-label="調査カテゴリ">
+      <div class="tabs" role="tablist" aria-label="調査カテゴリ">
+        <button class="tab active" type="button" data-category="pc" role="tab" aria-selected="true">PC情報</button>
+        <button class="tab" type="button" data-category="cpu" role="tab" aria-selected="false">CPU</button>
+      </div>
+      <button id="collect-button" class="primary-button" type="button">調査開始</button>
     </section>
+
+    <section class="status-panel" aria-live="polite">
+      <div>
+        <h2 id="category-title">PC情報</h2>
+        <p id="category-description">Windows、ハードウェア、メモリ、ストレージ、ディスプレイ、電源情報を調査します。</p>
+      </div>
+      <output id="runtime-status">Rustとの接続を確認中...</output>
+    </section>
+
+    <section class="results-panel">
+      <div class="results-heading">
+        <h2>調査結果</h2>
+        <span id="result-count">未調査</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>項目</th><th>インスタンス</th><th>値</th><th>状態</th><th>取得元</th></tr></thead>
+          <tbody id="results-body">
+            <tr><td class="empty" colspan="5">「調査開始」を押すと結果が表示されます。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <footer>取得は読み取り専用です。設定変更や外部通信は行いません。</footer>
   </main>
 `;
 
 const status = document.querySelector<HTMLOutputElement>("#runtime-status");
+const button = document.querySelector<HTMLButtonElement>("#collect-button");
+const body = document.querySelector<HTMLTableSectionElement>("#results-body");
+const count = document.querySelector<HTMLSpanElement>("#result-count");
+const title = document.querySelector<HTMLHeadingElement>("#category-title");
+const description = document.querySelector<HTMLParagraphElement>("#category-description");
+const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-category]")];
 
-async function checkRuntime(): Promise<void> {
-  if (!status) return;
+let currentCategory = "pc";
+let isCollecting = false;
 
-  try {
-    const message = await invoke<string>("app_status");
-    status.textContent = message;
-    status.dataset.state = "success";
-  } catch {
-    status.textContent = "Rustとの接続を確認できませんでした。Tauriアプリとして起動してください。";
-    status.dataset.state = "error";
+const categoryInfo: Record<string, { title: string; description: string }> = {
+  pc: { title: "PC情報", description: "Windows、ハードウェア、メモリ、ストレージ、ディスプレイ、電源情報を調査します。" },
+  cpu: { title: "CPU", description: "CPUパッケージ、メーカー、コア数、クロック、キャッシュ、仮想化支援情報を調査します。" },
+};
+
+const labels: Record<string, string> = {
+  os_name: "OS名称", os_edition: "OSエディション", os_version: "OSバージョン",
+  os_build: "OSビルド", os_build_revision: "OSビルド改訂", os_install_date: "インストール日時",
+  os_last_boot: "最終起動日時", os_architecture: "OSアーキテクチャ", computer_name: "コンピューター名",
+  system_processor_count: "論理プロセッサ数", os_uptime: "稼働時間",
+  manufacturer: "システム製造元", model: "システムモデル", system_type: "システム種別",
+  bios_manufacturer: "BIOSメーカー", bios_version: "BIOSバージョン", bios_release_date: "BIOSリリース日時",
+  memory_total: "物理メモリ合計", memory_available: "利用可能メモリ", memory_used: "使用中メモリ",
+  memory_load: "メモリ使用率", drive_letter: "ドライブ", drive_label: "ボリュームラベル",
+  drive_type: "ドライブ種別", drive_filesystem: "ファイルシステム", drive_total: "容量",
+  drive_free: "空き容量", drive_used: "使用容量", drive_usage: "使用率", drive_ready: "利用可能",
+  display_name: "モニター名", display_resolution: "解像度", display_refresh_rate: "リフレッシュレート",
+  display_adapter: "ディスプレイアダプター", gpu_name: "GPU名", gpu_vendor: "GPUメーカー",
+  gpu_driver_version: "GPUドライバー", power_source: "電源状態", battery_present: "バッテリー搭載",
+  battery_status: "バッテリー状態", battery_percent: "バッテリー残量",
+  battery_full_capacity: "満充電容量", battery_design_capacity: "設計容量",
+  system_boot_mode: "起動方式", system_hypervisor: "ハイパーバイザー検出",
+  cpu_name: "CPU名称", cpu_vendor: "CPUベンダーID", cpu_vendor_name: "CPUメーカー",
+  cpu_architecture: "CPUアーキテクチャ", cpu_socket: "CPUソケット", cpu_package_count: "CPUパッケージ数",
+  cpu_physical_cores: "物理コア数", cpu_logical_processors: "論理プロセッサ数",
+  cpu_max_clock: "最大クロック", cpu_current_clock: "現在クロック",
+  cpu_l2_cache: "L2キャッシュ", cpu_l3_cache: "L3キャッシュ",
+  cpu_virtualization_supported: "仮想化支援", cpu_virtualization_enabled: "Firmware仮想化設定",
+};
+
+const statusLabels: Record<string, string> = {
+  success: "成功", partial: "一部取得", unavailable: "利用不可", access_denied: "アクセス拒否",
+  unsupported: "非対応", not_present: "対象なし", not_applicable: "該当なし",
+  timed_out: "タイムアウト", cancelled: "キャンセル", error: "エラー",
+};
+
+function valueText(item: CollectedItem): string {
+  if (!item.value) return "—";
+  const value = item.value.value;
+  if (item.value.type === "boolean") return value === true ? "はい" : value === false ? "いいえ" : "—";
+  if (item.value.type === "bytes" && typeof value === "number") return `${new Intl.NumberFormat("ja-JP").format(value)} byte`;
+  if (item.value.type === "duration_ms" && typeof value === "number") return `${new Intl.NumberFormat("ja-JP").format(value)} ms`;
+  if (typeof value === "number") return new Intl.NumberFormat("ja-JP", { maximumFractionDigits: 2 }).format(value);
+  return String(value);
+}
+
+function renderResults(items: CollectedItem[]): void {
+  if (!body || !count) return;
+  body.replaceChildren();
+  const ok = items.filter(item => item.status === "success" || item.status === "partial").length;
+  count.textContent = `${items.length} 項目 / 成功 ${ok}`;
+  if (items.length === 0) {
+    const row = body.insertRow();
+    const cell = row.insertCell();
+    cell.colSpan = 5;
+    cell.className = "empty";
+    cell.textContent = "取得結果がありません。";
+    return;
+  }
+
+  for (const item of items) {
+    const row = body.insertRow();
+    const cells = Array.from({ length: 5 }, () => row.insertCell());
+    cells[0].textContent = labels[item.item_id] ?? item.item_id;
+    cells[1].textContent = item.instance_id ?? "—";
+    cells[2].textContent = valueText(item);
+    cells[3].textContent = statusLabels[item.status] ?? item.status;
+    cells[3].className = `status status-${item.status}`;
+    cells[4].textContent = item.source;
+    if (item.error?.detail) cells[3].title = item.error.detail;
   }
 }
 
-void checkRuntime();
+function setCategory(category: string): void {
+  currentCategory = category;
+  const info = categoryInfo[category];
+  if (title) title.textContent = info.title;
+  if (description) description.textContent = info.description;
+  for (const tab of tabs) {
+    const selected = tab.dataset.category === category;
+    tab.classList.toggle("active", selected);
+    tab.setAttribute("aria-selected", String(selected));
+  }
+  if (count) count.textContent = "未調査";
+  if (body) {
+    body.replaceChildren();
+    const row = body.insertRow();
+    const cell = row.insertCell();
+    cell.colSpan = 5;
+    cell.className = "empty";
+    cell.textContent = "「調査開始」を押すと結果が表示されます。";
+  }
+}
+
+async function collect(): Promise<void> {
+  if (!button || !status || isCollecting) return;
+  isCollecting = true;
+  button.disabled = true;
+  button.textContent = "調査中...";
+  status.textContent = "情報を取得しています...";
+  status.dataset.state = "working";
+  try {
+    const items = await invoke<CollectedItem[]>("collect_category", { categoryId: currentCategory });
+    renderResults(items);
+    status.textContent = `調査完了: ${items.length} 件`;
+    status.dataset.state = "success";
+  } catch (error) {
+    status.textContent = `調査に失敗しました: ${String(error)}`;
+    status.dataset.state = "error";
+  } finally {
+    isCollecting = false;
+    button.disabled = false;
+    button.textContent = "調査開始";
+  }
+}
+
+for (const tab of tabs) {
+  tab.addEventListener("click", () => setCategory(tab.dataset.category ?? "pc"));
+}
+button?.addEventListener("click", () => void collect());
+
+if (status) {
+  void invoke<string>("app_status")
+    .then(message => {
+      status.textContent = message;
+      status.dataset.state = "success";
+    })
+    .catch(() => {
+      status.textContent = "Rustとの接続を確認できませんでした。Tauriアプリとして起動してください。";
+      status.dataset.state = "error";
+    });
+}

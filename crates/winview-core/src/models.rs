@@ -49,9 +49,9 @@ impl CollectedItem {
             return Err(ModelError::InvalidId("ItemId"));
         }
 
-        match (definition.cardinality, self.instance_id.is_some()) {
-            (Cardinality::Single, true) => return Err(ModelError::UnexpectedInstanceId),
-            (Cardinality::Multiple, false) => return Err(ModelError::MissingInstanceId),
+        match (definition.cardinality, self.instance_id.is_some(), self.value.is_some()) {
+            (Cardinality::Single, true, _) => return Err(ModelError::UnexpectedInstanceId),
+            (Cardinality::Multiple, false, true) => return Err(ModelError::MissingInstanceId),
             _ => {}
         }
 
@@ -68,5 +68,49 @@ impl CollectedItem {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{builtin_registry, CollectionStatus};
+
+    #[test]
+    fn allows_missing_multiple_item_without_instance_id() {
+        let registry = builtin_registry().unwrap();
+        let item_id = ItemId::new("display_name").unwrap();
+        let definition = registry.item(&item_id).unwrap();
+        let item = CollectedItem {
+            category_id: CategoryId::new("pc").unwrap(),
+            item_id,
+            instance_id: None,
+            value: None,
+            status: CollectionStatus::NotPresent,
+            source: ProviderId::new("wmi_hardware").unwrap(),
+            collected_at: "2026-12-24T00:00:00Z".into(),
+            duration_ms: None,
+            error: None,
+        };
+        assert!(item.validate(definition).is_ok());
+    }
+
+    #[test]
+    fn requires_instance_id_for_multiple_item_with_value() {
+        let registry = builtin_registry().unwrap();
+        let item_id = ItemId::new("display_name").unwrap();
+        let definition = registry.item(&item_id).unwrap();
+        let item = CollectedItem {
+            category_id: CategoryId::new("pc").unwrap(),
+            item_id,
+            instance_id: None,
+            value: Some(TypedValue::String("Monitor".into())),
+            status: CollectionStatus::Success,
+            source: ProviderId::new("wmi_hardware").unwrap(),
+            collected_at: "2026-12-24T00:00:00Z".into(),
+            duration_ms: None,
+            error: None,
+        };
+        assert_eq!(item.validate(definition), Err(ModelError::MissingInstanceId));
     }
 }
