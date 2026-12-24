@@ -1,6 +1,6 @@
 # Network Collector・Windowsネットワーク調査詳細設計
 
-- 状態：設計確定・Collector骨格初期実装
+- 状態：WMI Provider・Collector・Tauri画面の初期統合
 - 対象カテゴリ：`network`
 - Collector ID：`network_collector`
 - Provider ID：`network_windows`
@@ -19,15 +19,22 @@ SEの一次調査で必要となるローカルPCのネットワーク構成を�
 | カテゴリ定義 | 実装済み |
 | 取得項目メタデータ | 実装済み |
 | NetworkCollector | 初期実装 |
-| Windows API Provider | 未実装 |
+| WMI Provider（NIC基本情報） | 初期実装 |
+| IP Helper API Provider（完全なIP/Route取得） | 未実装 |
 | Proxy / VPN補助Provider | 未実装 |
-| Tauriコマンド統合 | 未実装 |
-| 画面タブ・結果表示 | 未実装 |
+| Tauriコマンド統合 | 初期統合済み |
+| 画面タブ・結果表示 | 初期統合済み |
 | Windows実機検証 | 未実施 |
 
 Collectorは要求項目をProviderへ渡し、返却されたカテゴリID・ItemId・Sourceを検証する。Windows APIの構造体やポインターをCollectorへ持ち込まない。
 
-## 3. Provider構成
+## 3. 現在の実装範囲
+
+`NetworkWmiProvider` は `Win32_NetworkAdapter` と `Win32_NetworkAdapterConfiguration` を必要列のみ問い合わせ、アダプター名・説明・Index・種別・接続状態・速度・MTU・管理状態・物理/仮想区分・DHCP状態・IPv4サブネットマスク/プレフィックス長・DNSサフィックスを取得する。IPアドレス、MACアドレス、GUID、DNSサーバー、ゲートウェイ、ルート宛先/次ホップは取得しない。
+
+本実装はWMIが返す範囲の初期取得であり、完全なNIC調査ではない。IPv4/IPv6ルートテーブル、IPv6アドレス、インターフェースメトリック、Proxy、VPN、通信統計は未実装。次工程でIP Helper APIによる取得を追加する。
+
+## 4. Provider構成
 
 初期実装は `network_windows` Providerに集約する。内部実装は責務ごとに分割し、将来は以下の内部モジュールに分離できるようにする。
 

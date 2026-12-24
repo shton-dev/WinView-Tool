@@ -33,6 +33,7 @@ app.innerHTML = `
       <div class="tabs" role="tablist" aria-label="調査カテゴリ">
         <button class="tab active" type="button" data-category="pc" role="tab" aria-selected="true">PC情報</button>
         <button class="tab" type="button" data-category="cpu" role="tab" aria-selected="false">CPU</button>
+        <button class="tab" type="button" data-category="network" role="tab" aria-selected="false">Network</button>
       </div>
       <div class="toolbar-actions">
         <label for="collection-level">調査レベル</label>
@@ -91,6 +92,7 @@ const resultsByCategory = new Map<string, CollectedItem[]>();
 const categoryInfo: Record<string, { title: string; description: string }> = {
   pc: { title: "PC情報", description: "Windows、ハードウェア、メモリ、ストレージ、ディスプレイ、電源情報を調査します。" },
   cpu: { title: "CPU", description: "CPUパッケージ、メーカー、コア数、クロック、キャッシュ、仮想化支援情報を調査します。" },
+  network: { title: "Network", description: "ネットワークアダプター、リンク状態、MTU、DHCPなどの基本構成を読み取り専用で調査します。" },
 };
 
 const labels: Record<string, string> = {
@@ -110,6 +112,13 @@ const labels: Record<string, string> = {
   battery_status: "バッテリー状態", battery_percent: "バッテリー残量",
   battery_full_capacity: "満充電容量", battery_design_capacity: "設計容量",
   system_boot_mode: "起動方式", system_hypervisor: "ハイパーバイザー検出",
+  network_adapter_name: "ネットワークアダプター名", network_adapter_description: "ネットワークアダプター説明",
+  network_adapter_index: "インターフェースIndex", network_adapter_type: "アダプター種別",
+  network_adapter_status: "接続状態", network_adapter_speed: "リンク速度", network_adapter_mtu: "MTU",
+  network_adapter_admin_status: "管理状態", network_adapter_oper_status: "動作状態",
+  network_adapter_virtual: "仮想アダプター", ipv4_prefix_length: "IPv4プレフィックス長",
+  ipv4_subnet_mask: "IPv4サブネットマスク", ipv4_dhcp_enabled: "IPv4 DHCP有効",
+  dhcp_enabled: "DHCP有効", dns_suffix: "DNSサフィックス",
   cpu_name: "CPU名称", cpu_vendor: "CPUベンダーID", cpu_vendor_name: "CPUメーカー",
   cpu_architecture: "CPUアーキテクチャ", cpu_socket: "CPUソケット", cpu_package_count: "CPUパッケージ数",
   cpu_physical_cores: "物理コア数", cpu_logical_processors: "論理プロセッサ数",

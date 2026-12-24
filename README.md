@@ -6,7 +6,7 @@ Windows のシステム情報を収集・確認し、調査結果を CSV 形式�
 
 > **開発状況：初期実装・検証中**
 >
-> Rust Workspace、共通データモデル、PC情報・CPUのCollector/Provider、Tauri調査コマンド、初期画面、CSV保存処理を実装しています。画面から実行できるカテゴリはPC情報とCPUです。Networkは取得項目メタデータとCollectorの初期骨格・詳細設計を追加中で、Windows API Providerおよび画面統合は未完了です。Appli / Printer / Device / WMI / Update / Task / Securityも未実装です。Windows CIでビルド・テストを継続検証しており、未検証の機能を完成済みとは扱いません。
+> Rust Workspace、共通データモデル、PC情報・CPUのCollector/Provider、Tauri調査コマンド、初期画面、CSV保存処理を実装しています。画面から実行できるカテゴリはPC情報とCPUです。NetworkはWMIによるNIC基本情報Providerと画面の初期統合を実装しています。IPv4/IPv6ルートテーブルなどの詳細取得は未完了です。Appli / Printer / Device / WMI / Update / Task / Securityも未実装です。Windows CIでビルド・テストを継続検証しており、未検証の機能を完成済みとは扱いません。
 
 ## 目次
 

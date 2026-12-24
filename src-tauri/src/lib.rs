@@ -9,9 +9,9 @@ use winview_core::{
     builtin_registry, CategoryId, CollectionLevel, CollectionSession, CollectedItem, Collector,
     ItemId, ProviderContext, ProviderRegistry,
 };
-use winview_collectors::{cpu::CpuCollector, pc::PcCollector};
+use winview_collectors::{cpu::CpuCollector, network::NetworkCollector, pc::PcCollector};
 use winview_platform_windows::{
-    cpu::CpuWmiProvider, wmi::WmiHardwareProvider, WindowsSystemProvider,
+    cpu::CpuWmiProvider, network::NetworkWmiProvider, wmi::WmiHardwareProvider, WindowsSystemProvider,
 };
 use winview_export_csv::export_csv as build_csv;
 
@@ -41,11 +41,13 @@ fn collect_category_blocking(category: String, level: String) -> Result<Vec<Coll
     providers.register(Arc::new(WindowsSystemProvider)).map_err(|error| error.to_string())?;
     providers.register(Arc::new(WmiHardwareProvider)).map_err(|error| error.to_string())?;
     providers.register(Arc::new(CpuWmiProvider)).map_err(|error| error.to_string())?;
+    providers.register(Arc::new(NetworkWmiProvider)).map_err(|error| error.to_string())?;
 
     let context = ProviderContext::default();
     let items = match category.as_str() {
         "pc" => PcCollector::new().with_requested_items(&requested).collect(&context, &providers),
         "cpu" => CpuCollector::new().with_requested_items(&requested).collect(&context, &providers),
+        "network" => NetworkCollector::new().with_requested_items(&requested).collect(&context, &providers),
         _ => return Err(format!("未対応の調査カテゴリです: {category}")),
     }.map_err(|error| error.to_string())?;
 
