@@ -44,7 +44,7 @@ fn uptime_ms() -> Option<u64> { None }
 #[derive(Debug, Clone)]
 struct DriveSnapshot {
     letter: char, drive_type: &'static str, label: Option<String>, filesystem: Option<String>,
-    total: Option<u64>, free: Option<u64>, ready: bool,
+    total: Option<u64>, free: Option<u64>, ready: Option<bool>,
 }
 
 #[cfg(target_os = "windows")]
@@ -65,6 +65,14 @@ fn enumerate_drives() -> Vec<DriveSnapshot> {
             2 => "removable", 3 => "fixed", 4 => "network", 5 => "optical",
             6 => "ramdisk", 1 => "no_root", _ => "unknown",
         };
+        // リモートドライブへのアクセスや接続確認は行わない。
+        if kind == 4 || kind == 0 || kind == 1 {
+            drives.push(DriveSnapshot {
+                letter, drive_type, label: None, filesystem: None,
+                total: None, free: None, ready: None,
+            });
+            continue;
+        }
         let mut label_buf = [0u16; 261];
         let mut fs_buf = [0u16; 261];
         let volume_ok = unsafe {
@@ -79,8 +87,9 @@ fn enumerate_drives() -> Vec<DriveSnapshot> {
         }.is_ok();
         drives.push(DriveSnapshot {
             letter, drive_type, label, filesystem,
-            total: space_ok.then_some(total), free: space_ok.then_some(total_free),
-            ready: volume_ok || space_ok,
+            // クォータ適用時のユーザー向け容量とボリューム全体の空き容量を混同しない。
+            total: space_ok.then_some(total), free: space_ok.then_some(available_to_caller),
+            ready: Some(volume_ok || space_ok),
         });
     }
     drives
@@ -250,6 +259,9 @@ impl Provider for WindowsSystemProvider {
         for item_id in &request.item_ids {
             let id = item_id.as_str();
             if id.starts_with("drive_") {
+                if drives.is_empty() {
+                    items.push(Self::make_item(id, None, None, &provider, &at));
+                }
                 for drive in &drives {
                     let instance = InstanceId::new(drive.letter.to_ascii_lowercase().to_string()).unwrap();
                     let value = match id {
@@ -259,10 +271,10 @@ impl Provider for WindowsSystemProvider {
                         "drive_filesystem" => drive.filesystem.clone().map(TypedValue::String),
                         "drive_total" => drive.total.map(TypedValue::Bytes),
                         "drive_free" => drive.free.map(TypedValue::Bytes),
-                        "drive_used" => drive.total.zip(drive.free).map(|(t, f)| TypedValue::Bytes(t.saturating_sub(f))),
-                        "drive_usage" => drive.total.zip(drive.free).filter(|(t, _)| *t > 0)
-                            .map(|(t, f)| TypedValue::Float64(((t.saturating_sub(f) as f64 / t as f64) * 100.0).clamp(0.0, 100.0))),
-                        "drive_ready" => Some(TypedValue::Boolean(drive.ready)),
+                        "drive_used" => drive.total.zip(drive.free).and_then(|(t, f)| t.checked_sub(f)).map(TypedValue::Bytes),
+                        "drive_usage" => drive.total.zip(drive.free).filter(|(t, f)| *t > 0 && f <= t)
+                            .map(|(t, f)| TypedValue::Float64((t - f) as f64 / t as f64 * 100.0)),
+                        "drive_ready" => drive.ready.map(TypedValue::Boolean),
                         _ => return Err(ProviderError::Unsupported),
                     };
                     items.push(Self::make_item(id, value, Some(instance), &provider, &at));
@@ -273,7 +285,7 @@ impl Provider for WindowsSystemProvider {
             let value = match id {
                 "os_name" => {
                     #[cfg(target_os = "windows")]
-                    { os.product_name.clone().or_else(|| Some("Microsoft Windows".into())).map(TypedValue::String) }
+                    { os.product_name.clone().map(TypedValue::String) }
                     #[cfg(not(target_os = "windows"))]
                     { None }
                 }
