@@ -43,8 +43,6 @@ mod windows_impl {
         pub name: Option<String>,
         pub adapter_compatibility: Option<String>,
         pub driver_version: Option<String>,
-        pub current_horizontal_resolution: Option<u32>,
-        pub current_vertical_resolution: Option<u32>,
         pub current_refresh_rate: Option<u32>,
     }
     #[derive(Debug, Deserialize)]
@@ -57,7 +55,6 @@ mod windows_impl {
     #[derive(Debug, Deserialize)]
     #[serde(rename_all = "PascalCase")]
     pub struct BatteryRecord {
-        pub name: Option<String>,
         pub battery_status: Option<u16>,
         pub estimated_charge_remaining: Option<u16>,
         pub design_capacity: Option<u32>,
@@ -76,7 +73,7 @@ mod windows_impl {
     }
     pub fn collect_video(con: &WMIConnection) -> Result<Vec<VideoControllerRecord>, String> {
         con.raw_query::<VideoControllerRecord>(
-            "SELECT Name, AdapterCompatibility, DriverVersion, CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate FROM Win32_VideoController"
+            "SELECT Name, AdapterCompatibility, DriverVersion, CurrentRefreshRate FROM Win32_VideoController"
         ).map_err(|e| e.to_string())
     }
     pub fn collect_monitors(con: &WMIConnection) -> Result<Vec<DesktopMonitorRecord>, String> {
@@ -86,7 +83,7 @@ mod windows_impl {
     }
     pub fn collect_batteries(con: &WMIConnection) -> Result<Vec<BatteryRecord>, String> {
         con.raw_query::<BatteryRecord>(
-            "SELECT Name, BatteryStatus, EstimatedChargeRemaining, DesignCapacity, FullChargeCapacity FROM Win32_Battery"
+            "SELECT BatteryStatus, EstimatedChargeRemaining, DesignCapacity, FullChargeCapacity FROM Win32_Battery"
         ).map_err(|e| e.to_string())
     }
 }

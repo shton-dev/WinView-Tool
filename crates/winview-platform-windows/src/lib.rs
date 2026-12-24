@@ -195,11 +195,6 @@ impl WindowsSystemProvider {
         format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
     }
 
-    fn timestamp_utc() -> String {
-        let seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        Self::format_timestamp(seconds)
-    }
-
     fn make_item(id: &str, value: Option<TypedValue>, instance: Option<InstanceId>, provider: &ProviderId, at: &str) -> CollectedItem {
         let (status, error) = if value.is_some() { (CollectionStatus::Success, None) } else {
             (CollectionStatus::Unavailable, Some(CollectionErrorInfo {
@@ -366,13 +361,6 @@ pub fn platform_status() -> &'static str { "Windows専用機能はこのOSでは
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn timestamp_is_rfc3339_utc_shape() {
-        let value = WindowsSystemProvider::timestamp_utc();
-        assert!(value.ends_with('Z'));
-        assert_eq!(value.len(), 20);
-    }
-
     #[test]
     fn unix_timestamp_conversion_is_stable() {
         assert_eq!(WindowsSystemProvider::format_timestamp(0), "1970-01-01T00:00:00Z");
