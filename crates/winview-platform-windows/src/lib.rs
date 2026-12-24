@@ -52,7 +52,7 @@ fn enumerate_drives() -> Vec<DriveSnapshot> {
     use windows::Win32::Storage::FileSystem::{
         GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
     };
-    let mask = unsafe { GetLogicalDrives() }.unwrap_or(0);
+    let mask = unsafe { GetLogicalDrives() };
     let mut drives = Vec::new();
     for index in 0..26u32 {
         if mask & (1u32 << index) == 0 { continue; }
