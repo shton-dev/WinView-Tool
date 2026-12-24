@@ -6,7 +6,7 @@ Windows のシステム情報を収集・確認し、調査結果を CSV 形式�
 
 > **開発状況：初期実装・検証中**
 >
-> Rust Workspace、共通データモデル、PC情報・CPUのCollector/Provider、Tauri調査コマンド、初期画面を実装中です。現在、画面から実行できるカテゴリはPC情報とCPUです。Network / Appli / Printer / Device / WMI / Update / Task / Security、CSV保存は実装中です。現時点では画面で取得済みのPC情報・CPU結果を保存対象とします。Windows CIでビルド・テストを継続検証しており、未検証の機能を完成済みとは扱いません。
+> Rust Workspace、共通データモデル、PC情報・CPUのCollector/Provider、Tauri調査コマンド、初期画面、CSV保存処理を実装しています。画面から実行できるカテゴリはPC情報とCPUです。Networkは取得項目メタデータとCollectorの初期骨格・詳細設計を追加中で、Windows API Providerおよび画面統合は未完了です。Appli / Printer / Device / WMI / Update / Task / Securityも未実装です。Windows CIでビルド・テストを継続検証しており、未検証の機能を完成済みとは扱いません。
 
 ## 目次
 
@@ -89,7 +89,10 @@ PCView の操作感を参考に、カテゴリごとに情報を確認できる�
 | CPU基本情報（WMI） | 初期実装・実機検証中 |
 | Tauri画面からのPC/CPU調査 | 初期実装 |
 | CSV出力（UTF-8 BOM / CRLF / 数式対策 / ネイティブ保存ダイアログ） | 初期実装・CI検証中 |
-| Network / Appli / Printer / Device / WMI / Update / Task / Security | 未実装 |
+| Network取得項目メタデータ | 初期実装 |
+| Network Collector骨格・詳細設計 | 初期実装 |
+| Network Windows API Provider・画面統合 | 未実装 |
+| Appli / Printer / Device / WMI / Update / Task / Security | 未実装 |
 
 設計書は [docs/architecture](docs/architecture/) と [docs/data](docs/data/) を参照してください。
 

@@ -3,5 +3,6 @@
 
 pub mod pc;
 pub mod cpu;
+pub mod network;
 
 pub fn collectors_status() -> &'static str { "WinView Collectors ready" }
