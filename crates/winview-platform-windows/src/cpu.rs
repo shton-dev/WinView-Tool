@@ -32,6 +32,7 @@ mod windows_impl {
         pub l2_cache_size: Option<u32>,
         pub l3_cache_size: Option<u32>,
         pub virtualization_firmware_enabled: Option<bool>,
+        #[serde(rename = "VMMonitorModeExtensions")]
         pub vm_monitor_mode_extensions: Option<bool>,
     }
 

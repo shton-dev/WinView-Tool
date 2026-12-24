@@ -74,7 +74,7 @@ impl CollectedItem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{builtin_registry, CollectionStatus};
+    use crate::builtin_registry;
 
     #[test]
     fn allows_missing_multiple_item_without_instance_id() {

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use winview_core::{
-    builtin_registry, CategoryId, CollectionSession, CollectedItem, Collector, Provider,
-    ProviderContext, ProviderRegistry,
+    builtin_registry, CategoryId, CollectionSession, CollectedItem, Collector, ProviderContext,
+    ProviderRegistry,
 };
 use winview_collectors::{cpu::CpuCollector, pc::PcCollector};
 use winview_platform_windows::{
