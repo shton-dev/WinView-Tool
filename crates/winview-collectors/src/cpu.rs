@@ -1,7 +1,5 @@
-use std::sync::Arc;
 use winview_core::{
-    CategoryId, Collector, CollectorError, CollectorId, CollectedItem, ItemId, Provider,
-    ProviderContext, ProviderError, ProviderId, ProviderRegistry, ProviderRequest,
+    CategoryId, Collector, CollectorError, CollectorId, CollectedItem, ItemId, ProviderContext, ProviderId, ProviderRegistry, ProviderRequest,
 };
 
 /// CPUカテゴリのWMI取得を統合するCollector。
@@ -77,6 +75,8 @@ impl Collector for CpuCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use winview_core::{Provider, ProviderError};
     use winview_core::{ProviderCapabilities, ProviderResponse};
 
     struct FakeProvider { id: ProviderId, expected: usize }
