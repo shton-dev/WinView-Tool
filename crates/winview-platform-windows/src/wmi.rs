@@ -167,7 +167,7 @@ impl Provider for WmiHardwareProvider {
         let need_sys=wants(&["manufacturer","model","system_type","system_hypervisor"]);
         let need_bios=wants(&["bios_manufacturer","bios_version","bios_release_date"]);
         let need_video=wants(&["display_resolution","display_refresh_rate","display_adapter","gpu_name","gpu_vendor","gpu_driver_version"]);
-        let need_monitors=wants(&["display_name"]);
+        let need_monitors=wants(&["display_name","display_resolution"]);
         let need_battery=wants(&["battery_status","battery_percent","battery_full_capacity","battery_design_capacity"]);
         let mut errors=std::collections::BTreeMap::<&str,String>::new();
         #[cfg(target_os="windows")]
