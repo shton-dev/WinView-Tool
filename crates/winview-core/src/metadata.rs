@@ -1,18 +1,30 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{error::ModelError, ids::CategoryId};
 use crate::metadata_registry::{CollectionLevel, Sensitivity};
+use crate::{error::ModelError, ids::CategoryId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DataType {
-    String, Boolean, Int64, UInt64, Float64, DateTime, Duration, Bytes,
-    IpAddress, MacAddress, Version,
+    String,
+    Boolean,
+    Int64,
+    UInt64,
+    Float64,
+    DateTime,
+    Duration,
+    Bytes,
+    IpAddress,
+    MacAddress,
+    Version,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Cardinality { Single, Multiple }
+pub enum Cardinality {
+    Single,
+    Multiple,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionValue {
@@ -23,9 +35,17 @@ pub struct VersionValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum TypedValue {
-    String(String), Boolean(bool), Int64(i64), UInt64(u64), Float64(f64),
-    DateTime(String), DurationMs(u64), Bytes(u64), IpAddress(String),
-    MacAddress(String), Version(VersionValue),
+    String(String),
+    Boolean(bool),
+    Int64(i64),
+    UInt64(u64),
+    Float64(f64),
+    DateTime(String),
+    DurationMs(u64),
+    Bytes(u64),
+    IpAddress(String),
+    MacAddress(String),
+    Version(VersionValue),
 }
 
 impl TypedValue {
@@ -75,7 +95,9 @@ pub struct ItemDefinition {
 impl ItemDefinition {
     pub fn validate_value(&self, value: &TypedValue) -> Result<(), ModelError> {
         value.validate()?;
-        if value.data_type() != self.data_type { return Err(ModelError::ValueTypeMismatch); }
+        if value.data_type() != self.data_type {
+            return Err(ModelError::ValueTypeMismatch);
+        }
         Ok(())
     }
 }

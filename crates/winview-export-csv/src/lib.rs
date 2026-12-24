@@ -17,8 +17,10 @@ const HEADERS: &[&str] = &[
 
 fn safe_text(value: &str) -> String {
     let first = value.trim_start_matches(char::is_whitespace).chars().next();
-    if matches!(first, Some('=' | '+' | '-' | '@' | '＝' | '＋' | '－' | '＠'))
-        || matches!(value.chars().next(), Some('\t' | '\r' | '\n'))
+    if matches!(
+        first,
+        Some('=' | '+' | '-' | '@' | '＝' | '＋' | '－' | '＠')
+    ) || matches!(value.chars().next(), Some('\t' | '\r' | '\n'))
     {
         format!("'{value}")
     } else {
@@ -122,48 +124,67 @@ fn status_to_string(status: winview_core::CollectionStatus) -> &'static str {
 }
 
 /// 検証済み取得結果をUTF-8 BOM付き・CRLFのCSVへ変換する。
-pub fn export_csv(
-    items: &[CollectedItem],
-    metadata: &MetadataRegistry,
-) -> Result<Vec<u8>, String> {
+pub fn export_csv(items: &[CollectedItem], metadata: &MetadataRegistry) -> Result<Vec<u8>, String> {
     let mut writer = csv::WriterBuilder::new()
         .has_headers(false)
         .terminator(csv::Terminator::CRLF)
         .quote_style(csv::QuoteStyle::Necessary)
         .from_writer(Vec::new());
 
-    writer.write_record(HEADERS).map_err(|error| error.to_string())?;
+    writer
+        .write_record(HEADERS)
+        .map_err(|error| error.to_string())?;
 
     for item in items {
-        let definition = metadata.item(&item.item_id).ok_or_else(|| {
-            format!("CSV出力対象のメタデータがありません: {}", item.item_id)
-        })?;
+        let definition = metadata
+            .item(&item.item_id)
+            .ok_or_else(|| format!("CSV出力対象のメタデータがありません: {}", item.item_id))?;
         item.validate(definition).map_err(|error| {
-            format!("CSV出力前のデータ検証に失敗しました: {}: {error}", item.item_id)
+            format!(
+                "CSV出力前のデータ検証に失敗しました: {}: {error}",
+                item.item_id
+            )
         })?;
 
-        let error_code = item.error.as_ref().map(|error| safe_text(&error.code)).unwrap_or_default();
-        let error_message = item.error.as_ref().map(|error| {
-            safe_text(error.detail.as_deref().unwrap_or(&error.message_key))
-        }).unwrap_or_default();
+        let error_code = item
+            .error
+            .as_ref()
+            .map(|error| safe_text(&error.code))
+            .unwrap_or_default();
+        let error_message = item
+            .error
+            .as_ref()
+            .map(|error| safe_text(error.detail.as_deref().unwrap_or(&error.message_key)))
+            .unwrap_or_default();
         let value = item.value.as_ref().map(value_to_string).unwrap_or_default();
         let record = [
             safe_text(item.category_id.as_str()),
             safe_text(item.item_id.as_str()),
             safe_text(item_name(item.item_id.as_str())),
-            item.instance_id.as_ref().map(|id| safe_text(id.as_str())).unwrap_or_default(),
+            item.instance_id
+                .as_ref()
+                .map(|id| safe_text(id.as_str()))
+                .unwrap_or_default(),
             value,
-            definition.unit.as_deref().map(safe_text).unwrap_or_default(),
+            definition
+                .unit
+                .as_deref()
+                .map(safe_text)
+                .unwrap_or_default(),
             status_to_string(item.status).to_string(),
             safe_text(item.source.as_str()),
             safe_text(&item.collected_at),
             error_code,
             error_message,
         ];
-        writer.write_record(record).map_err(|error| error.to_string())?;
+        writer
+            .write_record(record)
+            .map_err(|error| error.to_string())?;
     }
 
-    let csv_bytes = writer.into_inner().map_err(|error| error.into_error().to_string())?;
+    let csv_bytes = writer
+        .into_inner()
+        .map_err(|error| error.into_error().to_string())?;
     let mut output = Vec::with_capacity(csv_bytes.len() + 3);
     output.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
     output.extend_from_slice(&csv_bytes);
@@ -177,7 +198,9 @@ pub fn export_status() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use winview_core::{builtin_registry, CategoryId, CollectionStatus, InstanceId, ItemId, ProviderId};
+    use winview_core::{
+        CategoryId, CollectionStatus, InstanceId, ItemId, ProviderId, builtin_registry,
+    };
 
     fn sample_item(value: TypedValue) -> CollectedItem {
         CollectedItem {
@@ -206,7 +229,8 @@ mod tests {
     #[test]
     fn protects_formula_like_string_values() {
         let metadata = builtin_registry().unwrap();
-        let bytes = export_csv(&[sample_item(TypedValue::String("=1+1".into()))], &metadata).unwrap();
+        let bytes =
+            export_csv(&[sample_item(TypedValue::String("=1+1".into()))], &metadata).unwrap();
         let text = String::from_utf8(bytes[3..].to_vec()).unwrap();
         assert!(text.contains("'=1+1"));
     }
@@ -222,7 +246,11 @@ mod tests {
     #[test]
     fn preserves_typed_numeric_values_and_japanese_names() {
         let metadata = builtin_registry().unwrap();
-        let bytes = export_csv(&[sample_item(TypedValue::String("Windows 11".into()))], &metadata).unwrap();
+        let bytes = export_csv(
+            &[sample_item(TypedValue::String("Windows 11".into()))],
+            &metadata,
+        )
+        .unwrap();
         let text = String::from_utf8(bytes[3..].to_vec()).unwrap();
         assert!(text.contains("OS名称"));
         assert!(text.contains("Windows 11"));

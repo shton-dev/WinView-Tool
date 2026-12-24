@@ -110,9 +110,17 @@ mod tests {
     }
 
     impl Provider for TestProvider {
-        fn id(&self) -> ProviderId { self.id.clone() }
-        fn capabilities(&self) -> ProviderCapabilities { ProviderCapabilities::default() }
-        fn collect(&self, _: &ProviderRequest, _: &ProviderContext) -> Result<ProviderResponse, ProviderError> {
+        fn id(&self) -> ProviderId {
+            self.id.clone()
+        }
+        fn capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities::default()
+        }
+        fn collect(
+            &self,
+            _: &ProviderRequest,
+            _: &ProviderContext,
+        ) -> Result<ProviderResponse, ProviderError> {
             Ok(ProviderResponse::default())
         }
     }
