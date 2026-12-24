@@ -182,16 +182,18 @@ async function collect(): Promise<void> {
   button.textContent = "調査中...";
   status.textContent = "情報を取得しています...";
   status.dataset.state = "working";
+  const requestedCategory = currentCategory;
+  currentLevel = levelSelect?.value ?? "standard";
+  const requestedLevel = currentLevel;
   try {
-    currentLevel = levelSelect?.value ?? "standard";
     const items = await invoke<CollectedItem[]>("collect_category", {
-      categoryId: currentCategory,
-      collectionLevel: currentLevel,
+      categoryId: requestedCategory,
+      collectionLevel: requestedLevel,
     });
-    resultsByCategory.set(currentCategory, items);
-    renderResults(items);
+    resultsByCategory.set(requestedCategory, items);
+    if (currentCategory === requestedCategory) renderResults(items);
     updateExportButton();
-    status.textContent = `調査完了: ${items.length} 件`;
+    status.textContent = `${categoryInfo[requestedCategory].title} 調査完了: ${items.length} 件`;
     status.dataset.state = "success";
   } catch (error) {
     status.textContent = `調査に失敗しました: ${String(error)}`;
