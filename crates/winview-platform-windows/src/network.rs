@@ -27,6 +27,7 @@ mod windows_impl {
     #[derive(Debug, Deserialize)]
     pub struct AdapterRecord {
         #[serde(rename = "Index")] pub index: Option<u32>,
+        #[serde(rename = "InterfaceIndex")] pub interface_index: Option<u32>,
         #[serde(rename = "Name")] pub name: Option<String>,
         #[serde(rename = "Description")] pub description: Option<String>,
         #[serde(rename = "AdapterType")] pub adapter_type: Option<String>,
@@ -44,7 +45,7 @@ mod windows_impl {
         #[serde(rename = "DNSDomain")] pub dns_domain: Option<String>,
     }
     pub fn adapters(con: &WMIConnection) -> Result<Vec<AdapterRecord>, String> {
-        con.raw_query::<AdapterRecord>("SELECT Index, Name, Description, AdapterType, NetConnectionStatus, Speed, PhysicalAdapter, NetEnabled FROM Win32_NetworkAdapter").map_err(|e| e.to_string())
+        con.raw_query::<AdapterRecord>("SELECT Index, InterfaceIndex, Name, Description, AdapterType, NetConnectionStatus, Speed, PhysicalAdapter, NetEnabled FROM Win32_NetworkAdapter").map_err(|e| e.to_string())
     }
     pub fn configurations(con: &WMIConnection) -> Result<Vec<ConfigurationRecord>, String> {
         con.raw_query::<ConfigurationRecord>("SELECT Index, DHCPEnabled, IPSubnet, MTU, DNSDomain FROM Win32_NetworkAdapterConfiguration").map_err(|e| e.to_string())
@@ -217,7 +218,7 @@ impl NetworkWmiProvider {
                 let value = match id {
                     "network_adapter_name" => adapter.name.clone().map(TypedValue::String),
                     "network_adapter_description" => adapter.description.clone().map(TypedValue::String),
-                    "network_adapter_index" => Some(TypedValue::UInt64(u64::from(index))),
+                    "network_adapter_index" => adapter.interface_index.map(|value| TypedValue::UInt64(u64::from(value))),
                     "network_adapter_type" => adapter.adapter_type.clone().map(TypedValue::String),
                     "network_adapter_status"|"network_adapter_oper_status" => adapter.net_connection_status.map(|v|TypedValue::String(Self::status_code(v).into())),
                     "network_adapter_speed" => adapter.speed.map(TypedValue::UInt64),
