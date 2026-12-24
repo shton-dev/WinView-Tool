@@ -49,7 +49,7 @@ app.innerHTML = `
 
     <section id="network-sensitive-panel" class="network-sensitive-panel" hidden>
       <label><input id="include-sensitive-routes" type="checkbox"> ルート宛先・次ホップのIPアドレスも取得する</label>
-      <p>IPアドレスは社内ネットワーク構成などの機微情報です。チェックした場合のみ取得し、調査結果とCSVに含めます。チェックしない場合はIPアドレスを除いたルート情報を取得します。</p>
+      <p>IPアドレスは社内ネットワーク構成などの機微情報です。チェックした場合のみ取得し、調査結果とCSVに含めます。チェックを解除するか別のカテゴリに切り替えると、取得済みのルートIPアドレスを破棄します。保存済みCSVは変更しません。</p>
     </section>
 
     <section class="status-panel" aria-live="polite">
@@ -94,6 +94,7 @@ let currentCategory = "pc";
 let currentLevel = "standard";
 let isCollecting = false;
 let isExporting = false;
+let routeConsentRevision = 0;
 const resultsByCategory = new Map<string, CollectedItem[]>();
 
 const categoryInfo: Record<string, { title: string; description: string }> = {
@@ -147,6 +148,9 @@ const statusLabels: Record<string, string> = {
 function valueText(item: CollectedItem): string {
   if (!item.value) return "—";
   const value = item.value.value;
+  if (item.value.type === "version" && typeof value === "object" && value !== null && "display" in value) {
+    return typeof value.display === "string" ? value.display : "—";
+  }
   if (item.value.type === "boolean") return value === true ? "はい" : value === false ? "いいえ" : "—";
   if (item.value.type === "bytes" && typeof value === "number") return `${new Intl.NumberFormat("ja-JP").format(value)} byte`;
   if (item.value.type === "duration_ms" && typeof value === "number") {
@@ -160,8 +164,9 @@ function valueText(item: CollectedItem): string {
 function renderResults(items: CollectedItem[]): void {
   if (!body || !count) return;
   body.replaceChildren();
-  const ok = items.filter(item => item.status === "success" || item.status === "partial").length;
-  count.textContent = `${items.length} 項目 / 成功 ${ok}`;
+  const ok = items.filter(item => item.status === "success").length;
+  const partial = items.filter(item => item.status === "partial").length;
+  count.textContent = `${items.length} 項目 / 成功 ${ok} / 一部取得 ${partial}`;
   if (items.length === 0) {
     const row = body.insertRow();
     const cell = row.insertCell();
@@ -184,8 +189,22 @@ function renderResults(items: CollectedItem[]): void {
   }
 }
 
+function withoutSensitiveRoutes(items: CollectedItem[]): CollectedItem[] {
+  return items.filter(item => item.item_id !== "route_destination" && item.item_id !== "route_next_hop");
+}
+
+function revokeRouteConsent(): void {
+  routeConsentRevision += 1;
+  if (includeSensitiveRoutes) includeSensitiveRoutes.checked = false;
+  const stored = resultsByCategory.get("network");
+  if (stored) resultsByCategory.set("network", withoutSensitiveRoutes(stored));
+  if (currentCategory === "network") renderResults(resultsByCategory.get("network") ?? []);
+  updateExportButton();
+}
+
 function setCategory(category: string): void {
-  if (category !== "network" && includeSensitiveRoutes) includeSensitiveRoutes.checked = false;
+  if (isExporting || !Object.hasOwn(categoryInfo, category)) return;
+  if (category !== "network" && currentCategory === "network") revokeRouteConsent();
   currentCategory = category;
   const info = categoryInfo[category];
   if (title) title.textContent = info.title;
@@ -210,17 +229,22 @@ async function collect(): Promise<void> {
   const requestedCategory = currentCategory;
   currentLevel = levelSelect?.value ?? "standard";
   const requestedLevel = currentLevel;
+  const consentRevision = routeConsentRevision;
+  const routeConsent = requestedCategory === "network" && includeSensitiveRoutes?.checked === true;
   try {
     const items = await invoke<CollectedItem[]>("collect_category", {
       categoryId: requestedCategory,
       collectionLevel: requestedLevel,
-      includeSensitiveRoutes: requestedCategory === "network" && includeSensitiveRoutes?.checked === true,
+      includeSensitiveRoutes: routeConsent,
     });
-    resultsByCategory.set(requestedCategory, items);
-    if (currentCategory === requestedCategory) renderResults(items);
+    const retained = requestedCategory === "network" && (!routeConsent || consentRevision !== routeConsentRevision)
+      ? withoutSensitiveRoutes(items) : items;
+    resultsByCategory.set(requestedCategory, retained);
+    if (currentCategory === requestedCategory) renderResults(retained);
     updateExportButton();
-    status.textContent = `${categoryInfo[requestedCategory].title} 調査完了: ${items.length} 件`;
-    status.dataset.state = "success";
+    const failed = retained.filter(item => item.status !== "success").length;
+    status.textContent = `${categoryInfo[requestedCategory].title} 調査完了: ${retained.length} 件（未取得・一部取得 ${failed} 件）`;
+    status.dataset.state = failed === 0 && retained.length > 0 ? "success" : "working";
   } catch (error) {
     status.textContent = `調査に失敗しました: ${String(error)}`;
     status.dataset.state = "error";
@@ -235,6 +259,8 @@ async function collect(): Promise<void> {
 
 function updateExportButton(): void {
   if (button) button.disabled = isCollecting || isExporting;
+  if (includeSensitiveRoutes) includeSensitiveRoutes.disabled = isExporting;
+  for (const tab of tabs) tab.disabled = isExporting;
   if (exportButton) {
     const hasItems = [...resultsByCategory.values()].some(items => items.length > 0);
     exportButton.disabled = !hasItems || isExporting || isCollecting;
@@ -274,6 +300,9 @@ async function exportResults(): Promise<void> {
 for (const tab of tabs) {
   tab.addEventListener("click", () => setCategory(tab.dataset.category ?? "pc"));
 }
+includeSensitiveRoutes?.addEventListener("change", () => {
+  if (!includeSensitiveRoutes.checked) revokeRouteConsent();
+});
 button?.addEventListener("click", () => void collect());
 exportButton?.addEventListener("click", () => void exportResults());
 
