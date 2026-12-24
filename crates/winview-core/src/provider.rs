@@ -3,7 +3,6 @@ use std::{collections::BTreeMap, sync::Arc};
 use crate::{
     error::ModelError,
     ids::{ItemId, ProviderId},
-    metadata::TypedValue,
     models::CollectedItem,
 };
 

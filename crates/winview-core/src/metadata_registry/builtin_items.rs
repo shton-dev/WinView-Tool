@@ -1,6 +1,8 @@
 use crate::{Cardinality, CategoryId, CollectionLevel, DataType, ItemDefinition, ItemId, Sensitivity};
 
-const ITEMS: &[(&str, &str, &str, &str, &str, &str, &str, bool, &str)] = &[
+type BuiltinItemRow = (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, bool, &'static str);
+
+const ITEMS: &[BuiltinItemRow] = &[
     ("pc", "os_name", "String", "Single", "B", "SystemInfo", "-", true, "WMI/WIN"),
     ("pc", "os_edition", "String", "Single", "B", "SystemInfo", "-", true, "WMI/REG"),
     ("pc", "os_version", "Version", "Single", "B", "SystemInfo", "-", true, "WIN/REG"),

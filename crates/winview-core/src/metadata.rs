@@ -46,8 +46,10 @@ impl TypedValue {
     }
 
     pub fn validate(&self) -> Result<(), ModelError> {
-        if let Self::Float64(value) = self {
-            if !value.is_finite() { return Err(ModelError::NonFiniteFloat); }
+        if let Self::Float64(value) = self
+            && !value.is_finite()
+        {
+            return Err(ModelError::NonFiniteFloat);
         }
         Ok(())
     }
