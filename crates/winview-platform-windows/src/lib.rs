@@ -2,7 +2,7 @@
 
 use std::{env, time::{SystemTime, UNIX_EPOCH}};
 use winview_core::{
-    CategoryId, CollectionErrorInfo, CollectionStatus, CollectedItem, ErrorDomain, ItemId,
+    CategoryId, CollectionErrorInfo, CollectionStatus, CollectedItem, ErrorDomain, InstanceId, ItemId,
     Provider, ProviderCapabilities, ProviderContext, ProviderError, ProviderId,
     ProviderRequest, ProviderResponse, TypedValue,
 };
@@ -40,6 +40,54 @@ fn uptime_ms() -> Option<u64> {
 #[cfg(not(target_os = "windows"))]
 fn uptime_ms() -> Option<u64> { None }
 
+
+#[derive(Debug, Clone)]
+struct DriveSnapshot {
+    letter: char, drive_type: &'static str, label: Option<String>, filesystem: Option<String>,
+    total: Option<u64>, free: Option<u64>, ready: bool,
+}
+
+#[cfg(target_os = "windows")]
+fn enumerate_drives() -> Vec<DriveSnapshot> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+    };
+    let mask = unsafe { GetLogicalDrives() }.unwrap_or(0);
+    let mut drives = Vec::new();
+    for index in 0..26u32 {
+        if mask & (1u32 << index) == 0 { continue; }
+        let letter = char::from(b'A' + index as u8);
+        let root: Vec<u16> = format!("{letter}:\\").encode_utf16().chain(Some(0)).collect();
+        let path = PCWSTR(root.as_ptr());
+        let kind = unsafe { GetDriveTypeW(path) };
+        let drive_type = match kind {
+            2 => "removable", 3 => "fixed", 4 => "network", 5 => "optical",
+            6 => "ramdisk", 1 => "no_root", _ => "unknown",
+        };
+        let mut label_buf = [0u16; 261];
+        let mut fs_buf = [0u16; 261];
+        let volume_ok = unsafe {
+            GetVolumeInformationW(path, Some(&mut label_buf), None, None, None, Some(&mut fs_buf))
+        }.is_ok();
+        let label = volume_ok.then(|| String::from_utf16_lossy(&label_buf).trim_end_matches('\0').to_string());
+        let filesystem = volume_ok.then(|| String::from_utf16_lossy(&fs_buf).trim_end_matches('\0').to_string());
+        let (mut available_to_caller, mut total, mut total_free) = (0u64, 0u64, 0u64);
+        let space_ok = unsafe {
+            GetDiskFreeSpaceExW(path, Some(&mut available_to_caller), Some(&mut total), Some(&mut total_free))
+        }.is_ok();
+        drives.push(DriveSnapshot {
+            letter, drive_type, label, filesystem,
+            total: space_ok.then_some(total), free: space_ok.then_some(total_free),
+            ready: volume_ok || space_ok,
+        });
+    }
+    drives
+}
+
+#[cfg(not(target_os = "windows"))]
+fn enumerate_drives() -> Vec<DriveSnapshot> { Vec::new() }
+
 impl WindowsSystemProvider {
     fn timestamp_utc() -> String {
         let seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
@@ -61,7 +109,7 @@ impl WindowsSystemProvider {
         format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
     }
 
-    fn make_item(id: &str, value: Option<TypedValue>, provider: &ProviderId, at: &str) -> CollectedItem {
+    fn make_item(id: &str, value: Option<TypedValue>, instance: Option<InstanceId>, provider: &ProviderId, at: &str) -> CollectedItem {
         let (status, error) = if value.is_some() { (CollectionStatus::Success, None) } else {
             (CollectionStatus::Unavailable, Some(CollectionErrorInfo {
                 code: "VALUE_UNAVAILABLE".into(), domain: ErrorDomain::Internal,
@@ -70,7 +118,7 @@ impl WindowsSystemProvider {
         };
         CollectedItem {
             category_id: CategoryId::new("pc").unwrap(), item_id: ItemId::new(id).unwrap(),
-            instance_id: None, value, status, source: provider.clone(),
+            instance_id: instance, value, status, source: provider.clone(),
             collected_at: at.to_string(), duration_ms: None, error,
         }
     }
@@ -110,7 +158,7 @@ impl Provider for WindowsSystemProvider {
                 "memory_load" => memory.map(|m| TypedValue::Float64(f64::from(m.load_percent))),
                 _ => return Err(ProviderError::Unsupported),
             };
-            items.push(Self::make_item(item_id.as_str(), value, &provider, &at));
+            items.push(Self::make_item(item_id.as_str(), value, None, &provider, &at));
         }
         Ok(ProviderResponse { items })
     }
