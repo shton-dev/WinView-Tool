@@ -97,10 +97,10 @@ mod route_api {
         let mut raw_table: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
         let result = unsafe { GetIpForwardTable2(ADDRESS_FAMILY(0), &mut raw_table) };
         let table = MibTable(raw_table);
-        if result != 0 {
+        if result != windows::Win32::Foundation::ERROR_SUCCESS {
             // ERROR_NOT_FOUND: 指定されたファミリーの経路が存在しない。
-            if result == 1168 { return Ok(Vec::new()); }
-            return Err(format!("GetIpForwardTable2 failed: Win32 error {result}"));
+            if result == windows::Win32::Foundation::ERROR_NOT_FOUND { return Ok(Vec::new()); }
+            return Err(format!("GetIpForwardTable2 failed: Win32 error {result:?}"));
         }
         if table.0.is_null() { return Ok(Vec::new()); }
 
