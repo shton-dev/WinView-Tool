@@ -132,6 +132,15 @@ async fn export_csv(
     .map_err(|error| error.to_string())?
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![app_status, collect_category, export_csv])
+        .run(tauri::generate_context!())
+        .expect("WinView Toolの起動に失敗しました");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,13 +167,4 @@ mod tests {
         let with_route_consent = requested_items_for_category(&metadata, &category, CollectionLevel::Full, true).unwrap();
         assert_eq!(normal, with_route_consent);
     }
-}
-
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![app_status, collect_category, export_csv])
-        .run(tauri::generate_context!())
-        .expect("WinView Toolの起動に失敗しました");
 }
