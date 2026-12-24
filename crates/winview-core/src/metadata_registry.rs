@@ -162,6 +162,22 @@ mod tests {
     }
 
     #[test]
+    fn collection_levels_include_expected_items_without_sensitive_data() {
+        let registry = builtin_registry().unwrap();
+        let basic: Vec<_> = registry.items_for_level(CollectionLevel::Basic).map(|item| item.id.as_str()).collect();
+        let standard: Vec<_> = registry.items_for_level(CollectionLevel::Standard).map(|item| item.id.as_str()).collect();
+        let full: Vec<_> = registry.items_for_level(CollectionLevel::Full).map(|item| item.id.as_str()).collect();
+
+        assert!(basic.contains(&"cpu_name"));
+        assert!(!basic.contains(&"cpu_socket"));
+        assert!(standard.contains(&"cpu_socket"));
+        assert!(!standard.contains(&"cpu_current_clock"));
+        assert!(full.contains(&"cpu_current_clock"));
+        assert!(!full.contains(&"cpu_processor_id"));
+        assert!(!full.contains(&"user_name"));
+    }
+
+    #[test]
     fn every_item_references_a_registered_category_and_provider_candidate() {
         let registry = builtin_registry().unwrap();
         for item in registry.items() {
