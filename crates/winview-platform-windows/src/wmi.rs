@@ -109,22 +109,82 @@ impl WmiHardwareProvider {
             day_seconds / 3600, (day_seconds % 3600) / 60, day_seconds % 60)
     }
     fn parse_dmtf_datetime(value: &str) -> Option<String> {
-        let b = value.as_bytes();
-        if b.len()!=25 || b[14]!=b'.' || !matches!(b[21],b'+'|b'-') { return None; }
-        let n = |r: std::ops::Range<usize>| std::str::from_utf8(&b[r]).ok()?.parse::<i64>().ok();
-        let (y,mo,d,h,mi,s,off)=(n(0..4)?,n(4..6)?,n(6..8)?,n(8..10)?,n(10..12)?,n(12..14)?,n(22..25)?);
-        if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h>23 || mi>59 || s>59 || off>999 { return None; }
-        let y=y-i64::from(mo<=2);
-        let era=if y>=0 {y} else {y-399}/400;
-        let yoe=y-era*400;
-        let adj=mo+if mo>2 {-3} else {9};
-        let doy=(153*adj+2)/5+d-1;
-        let days=era*146097+yoe*365+yoe/4-yoe/100+doy-719468;
-        let local=days*86400+h*3600+mi*60+s;
-        let signed=if b[21]==b'+' {off} else {-off};
-        let utc=local-signed*60;
-        (utc>=0).then(||Self::format_timestamp(utc as u64))
+        let bytes = value.as_bytes();
+        if bytes.len() != 25
+            || bytes[14] != b'.'
+            || !matches!(bytes[21], b'+' | b'-')
+            || !bytes[0..14].iter().all(u8::is_ascii_digit)
+            || !bytes[15..21].iter().all(u8::is_ascii_digit)
+            || !bytes[22..25].iter().all(u8::is_ascii_digit)
+        {
+            return None;
+        }
+
+        let number = |range: std::ops::Range<usize>| {
+            std::str::from_utf8(&bytes[range]).ok()?.parse::<i64>().ok()
+        };
+        let (year, month, day, hour, minute, second, offset) = (
+            number(0..4)?,
+            number(4..6)?,
+            number(6..8)?,
+            number(8..10)?,
+            number(10..12)?,
+            number(12..14)?,
+            number(22..25)?,
+        );
+
+        if year == 0
+            || !(1..=12).contains(&month)
+            || hour > 23
+            || minute > 59
+            || second > 59
+            || offset > 999
+        {
+            return None;
+        }
+
+        let leap_year = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let days_in_month = match month {
+            2 if leap_year => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            _ => 31,
+        };
+        if !(1..=days_in_month).contains(&day) {
+            return None;
+        }
+
+        let adjusted_year = year - i64::from(month <= 2);
+        let era = if adjusted_year >= 0 {
+            adjusted_year
+        } else {
+            adjusted_year - 399
+        } / 400;
+        let year_of_era = adjusted_year - era * 400;
+        let adjusted_month = month + if month > 2 { -3 } else { 9 };
+        let day_of_year = (153 * adjusted_month + 2) / 5 + day - 1;
+        let days = era * 146_097
+            + year_of_era * 365
+            + year_of_era / 4
+            - year_of_era / 100
+            + day_of_year
+            - 719_468;
+        let local_seconds = days * 86_400 + hour * 3_600 + minute * 60 + second;
+        let signed_offset = if bytes[21] == b'+' { offset } else { -offset };
+        let utc_seconds = local_seconds - signed_offset * 60;
+        if utc_seconds < 0 {
+            return None;
+        }
+
+        let timestamp = Self::format_timestamp(utc_seconds as u64);
+        let fraction = &value[15..21];
+        if fraction == "000000" {
+            Some(timestamp)
+        } else {
+            Some(format!("{}.{fraction}Z", &timestamp[..19]))
+        }
     }
+
     fn item(id:&str, instance:Option<InstanceId>, value:Option<TypedValue>, detail:Option<String>, provider:&ProviderId, at:&str)->CollectedItem {
         let (status,error)=match (&value,detail) {
             (Some(_),_) => (CollectionStatus::Success,None),
@@ -166,7 +226,7 @@ impl Provider for WmiHardwareProvider {
         let wants=|keys:&[&str]|request.item_ids.iter().any(|id|keys.contains(&id.as_str()));
         let need_sys=wants(&["manufacturer","model","system_type","system_hypervisor"]);
         let need_bios=wants(&["bios_manufacturer","bios_version","bios_release_date"]);
-        let need_video=wants(&["display_resolution","display_refresh_rate","display_adapter","gpu_name","gpu_vendor","gpu_driver_version"]);
+        let need_video=wants(&["display_refresh_rate","display_adapter","gpu_name","gpu_vendor","gpu_driver_version"]);
         let need_monitors=wants(&["display_name","display_resolution"]);
         let need_battery=wants(&["battery_status","battery_percent","battery_full_capacity","battery_design_capacity"]);
         let mut errors=std::collections::BTreeMap::<&str,String>::new();
@@ -308,11 +368,16 @@ mod tests {
     fn parses_dmtf_datetime_with_utc_offset() {
         assert_eq!(WmiHardwareProvider::parse_dmtf_datetime("20240102123456.000000+000"),Some("2024-01-02T12:34:56Z".into()));
         assert_eq!(WmiHardwareProvider::parse_dmtf_datetime("20240102123456.000000+060"),Some("2024-01-02T11:34:56Z".into()));
+        assert_eq!(WmiHardwareProvider::parse_dmtf_datetime("20240102123456.123456+000"),Some("2024-01-02T12:34:56.123456Z".into()));
+        assert_eq!(WmiHardwareProvider::parse_dmtf_datetime("20240229000000.000000+000"),Some("2024-02-29T00:00:00Z".into()));
     }
     #[test]
     fn rejects_invalid_dmtf_datetime() {
         assert_eq!(WmiHardwareProvider::parse_dmtf_datetime("**************.******+***"),None);
         assert_eq!(WmiHardwareProvider::parse_dmtf_datetime("20240102123456.000000+9999"),None);
+        assert_eq!(WmiHardwareProvider::parse_dmtf_datetime("20240230000000.000000+000"),None);
+        assert_eq!(WmiHardwareProvider::parse_dmtf_datetime("20240102123456.00x000+000"),None);
+        assert_eq!(WmiHardwareProvider::parse_dmtf_datetime("20230229000000.000000+000"),None);
     }
     #[test]
     fn battery_status_codes_have_stable_labels() {
