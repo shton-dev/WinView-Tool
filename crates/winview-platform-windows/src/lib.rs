@@ -321,7 +321,8 @@ impl Provider for WindowsSystemProvider {
                     { None }
                 }
                 "os_last_boot" => uptime.map(|ms| TypedValue::DateTime(Self::format_timestamp(now.saturating_sub(ms / 1000)))),
-                "os_architecture" => Some(TypedValue::String(env::consts::ARCH.into())) => {
+                "os_architecture" => Some(TypedValue::String(env::consts::ARCH.into())),
+                "power_source" => {
                     #[cfg(target_os = "windows")]
                     { power.as_ref().and_then(|p| p.source.clone()).map(TypedValue::String) }
                     #[cfg(not(target_os = "windows"))]
