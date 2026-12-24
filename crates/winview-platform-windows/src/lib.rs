@@ -224,7 +224,7 @@ impl Provider for WindowsSystemProvider {
                 "os_install_date", "os_last_boot", "os_architecture", "computer_name",
                 "power_source", "battery_present", "system_boot_mode",
                 "system_processor_count", "os_uptime", "memory_total", "memory_available",
-                "memory_used", "memory_load", "drive_letter", "power_source", "battery_present", "system_boot_mode", "drive_label", "drive_type",
+                "memory_used", "memory_load", "drive_letter", "drive_label", "drive_type",
                 "drive_filesystem", "drive_total", "drive_free", "drive_used", "drive_usage",
                 "drive_ready",
             ].into_iter().map(|id| ItemId::new(id).unwrap()).collect(),
@@ -321,8 +321,7 @@ impl Provider for WindowsSystemProvider {
                     { None }
                 }
                 "os_last_boot" => uptime.map(|ms| TypedValue::DateTime(Self::format_timestamp(now.saturating_sub(ms / 1000)))),
-                "os_architecture" => Some(TypedValue::String(env::consts::ARCH.into())),
-                "power_source" => {
+                "os_architecture" => Some(TypedValue::String(env::consts::ARCH.into())) => {
                     #[cfg(target_os = "windows")]
                     { power.as_ref().and_then(|p| p.source.clone()).map(TypedValue::String) }
                     #[cfg(not(target_os = "windows"))]
