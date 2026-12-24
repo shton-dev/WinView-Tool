@@ -23,6 +23,13 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: rustfmt, clippy
 
+      - name: Rust依存関係とビルドキャッシュ
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Node.jsをセットアップ
         uses: actions/setup-node@v4
         with:
