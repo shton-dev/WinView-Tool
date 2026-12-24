@@ -1,14 +1,44 @@
-//! Windows固有Provider。
-//! OS情報の取得はこのcrateに閉じ込め、Core/CollectorからWin32 API詳細を分離する。
+//! Windows固有Provider。Windows APIの呼び出しはこのcrateに閉じ込める。
 
 use std::{env, time::{SystemTime, UNIX_EPOCH}};
 use winview_core::{
-    CollectionErrorInfo, CollectionStatus, CollectedItem, ErrorDomain, ItemId,
+    CategoryId, CollectionErrorInfo, CollectionStatus, CollectedItem, ErrorDomain, ItemId,
     Provider, ProviderCapabilities, ProviderContext, ProviderError, ProviderId,
-    ProviderRequest, ProviderResponse, TypedValue, CategoryId,
+    ProviderRequest, ProviderResponse, TypedValue,
 };
 
 pub struct WindowsSystemProvider;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MemorySnapshot { total: u64, available: u64, load_percent: u32 }
+
+#[cfg(target_os = "windows")]
+fn memory_snapshot() -> Option<MemorySnapshot> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // GlobalMemoryStatusEx only writes to the caller-provided structure.
+    unsafe { GlobalMemoryStatusEx(&mut status).ok()?; }
+    Some(MemorySnapshot {
+        total: status.ullTotalPhys,
+        available: status.ullAvailPhys,
+        load_percent: status.dwMemoryLoad,
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn memory_snapshot() -> Option<MemorySnapshot> { None }
+
+#[cfg(target_os = "windows")]
+fn uptime_ms() -> Option<u64> {
+    use windows::Win32::System::SystemInformation::GetTickCount64;
+    Some(unsafe { GetTickCount64() })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn uptime_ms() -> Option<u64> { None }
 
 impl WindowsSystemProvider {
     fn timestamp_utc() -> String {
@@ -39,9 +69,9 @@ impl WindowsSystemProvider {
             }))
         };
         CollectedItem {
-            category_id: CategoryId::new("pc").unwrap(),
-            item_id: ItemId::new(id).unwrap(), instance_id: None, value, status,
-            source: provider.clone(), collected_at: at.to_string(), duration_ms: None, error,
+            category_id: CategoryId::new("pc").unwrap(), item_id: ItemId::new(id).unwrap(),
+            instance_id: None, value, status, source: provider.clone(),
+            collected_at: at.to_string(), duration_ms: None, error,
         }
     }
 }
@@ -51,8 +81,10 @@ impl Provider for WindowsSystemProvider {
 
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
-            supported_items: ["os_name", "os_architecture", "computer_name", "system_processor_count"]
-                .into_iter().map(|id| ItemId::new(id).unwrap()).collect(),
+            supported_items: [
+                "os_name", "os_architecture", "computer_name", "system_processor_count",
+                "os_uptime", "memory_total", "memory_available", "memory_used", "memory_load",
+            ].into_iter().map(|id| ItemId::new(id).unwrap()).collect(),
             requires_elevation: false, requires_service: None,
         }
     }
@@ -61,7 +93,9 @@ impl Provider for WindowsSystemProvider {
         let provider = self.id();
         let at = Self::timestamp_utc();
         let computer_name = env::var("COMPUTERNAME").ok().filter(|s| !s.trim().is_empty());
-        let mut items = Vec::new();
+        let memory = memory_snapshot();
+        let uptime = uptime_ms();
+        let mut items = Vec::with_capacity(request.item_ids.len());
         for item_id in &request.item_ids {
             let value = match item_id.as_str() {
                 "os_name" if cfg!(target_os = "windows") => Some(TypedValue::String("Microsoft Windows".into())),
@@ -69,6 +103,11 @@ impl Provider for WindowsSystemProvider {
                 "computer_name" => computer_name.clone().map(TypedValue::String),
                 "system_processor_count" => std::thread::available_parallelism().ok()
                     .map(|count| TypedValue::UInt64(count.get() as u64)),
+                "os_uptime" => uptime.map(TypedValue::DurationMs),
+                "memory_total" => memory.map(|m| TypedValue::Bytes(m.total)),
+                "memory_available" => memory.map(|m| TypedValue::Bytes(m.available)),
+                "memory_used" => memory.map(|m| TypedValue::Bytes(m.total.saturating_sub(m.available))),
+                "memory_load" => memory.map(|m| TypedValue::Float64(f64::from(m.load_percent))),
                 _ => return Err(ProviderError::Unsupported),
             };
             items.push(Self::make_item(item_id.as_str(), value, &provider, &at));
@@ -98,5 +137,14 @@ mod tests {
         let response = provider.collect(&ProviderRequest { item_ids: vec![ItemId::new("os_architecture").unwrap()] }, &ProviderContext::default()).unwrap();
         assert_eq!(response.items.len(), 1);
         assert_eq!(response.items[0].item_id.as_str(), "os_architecture");
+    }
+
+    #[test]
+    fn memory_snapshot_values_are_internally_consistent_when_available() {
+        if let Some(memory) = memory_snapshot() {
+            assert!(memory.total > 0);
+            assert!(memory.available <= memory.total);
+            assert!(memory.load_percent <= 100);
+        }
     }
 }
