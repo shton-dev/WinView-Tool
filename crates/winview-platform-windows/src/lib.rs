@@ -1,5 +1,6 @@
 //! Windows固有Provider。Windows APIの呼び出しはこのcrateに閉じ込める。
 
+pub mod cpu;
 pub mod wmi;
 
 use std::{env, time::{SystemTime, UNIX_EPOCH}};
