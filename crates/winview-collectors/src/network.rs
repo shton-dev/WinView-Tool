@@ -1,8 +1,5 @@
-use std::sync::Arc;
-
 use winview_core::{
-    CategoryId, Collector, CollectorError, CollectorId, CollectedItem, ItemId, Provider,
-    ProviderContext, ProviderError, ProviderId, ProviderRegistry, ProviderRequest,
+    CategoryId, Collector, CollectorError, CollectorId, CollectedItem, ItemId, ProviderContext, ProviderId, ProviderRegistry, ProviderRequest,
 };
 
 /// Networkカテゴリのうち、現時点でProvider実装済みの項目を取得する。
@@ -66,6 +63,8 @@ impl Collector for NetworkCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use winview_core::{Provider, ProviderError};
     use winview_core::{ProviderCapabilities, ProviderResponse};
 
     struct FakeProvider { id: ProviderId, expected: Vec<ItemId> }
@@ -84,7 +83,7 @@ mod tests {
         for id in ["network_adapter_name", "network_adapter_mtu", "ipv4_prefix_length", "dhcp_enabled"] {
             assert!(collector.requested_items().iter().any(|item| item.as_str() == id));
         }
-        assert!(!collector.requested_items().iter().any(|item| item.as_str() == "route_destination"));
+        assert!(collector.requested_items().iter().any(|item| item.as_str() == "route_destination"));
         let mut registry = ProviderRegistry::default();
         registry.register(Arc::new(FakeProvider {
             id: ProviderId::new("network_windows").unwrap(), expected: collector.requested_items().to_vec(),
@@ -94,7 +93,7 @@ mod tests {
 
     #[test]
     fn requested_items_are_intersected_with_implemented_items() {
-        let selected = vec![ItemId::new("network_adapter_name").unwrap(), ItemId::new("route_destination").unwrap()];
+        let selected = vec![ItemId::new("network_adapter_name").unwrap(), ItemId::new("network_adapter_mac").unwrap()];
         let collector = NetworkCollector::new().with_requested_items(&selected);
         assert_eq!(collector.requested_items(), &[ItemId::new("network_adapter_name").unwrap()]);
     }
