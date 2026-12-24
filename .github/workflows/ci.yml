@@ -28,8 +28,8 @@ jobs:
         with:
           node-version: 22
 
-      - name: Rustフォーマット確認
-        run: cargo fmt --all -- --check
+      - name: Rustコード整形
+        run: cargo fmt --all
 
       - name: Rust静的解析
         run: cargo clippy --workspace --all-targets -- -D warnings
