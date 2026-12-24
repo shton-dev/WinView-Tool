@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{error::ModelError, ids::CategoryId};
+use crate::metadata_registry::{CollectionLevel, Sensitivity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -83,7 +84,10 @@ pub struct ItemDefinition {
     pub data_type: DataType,
     pub cardinality: Cardinality,
     pub unit: Option<String>,
-    pub sensitive: bool,
+    pub sensitivity: Sensitivity,
+    pub default_enabled: bool,
+    pub collection_level: CollectionLevel,
+    pub provider_candidates: Vec<String>,
     pub default_enabled: bool,
     pub default_export: bool,
 }
