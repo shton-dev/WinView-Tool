@@ -47,6 +47,11 @@ app.innerHTML = `
       </div>
     </section>
 
+    <section id="network-sensitive-panel" class="network-sensitive-panel" hidden>
+      <label><input id="include-sensitive-routes" type="checkbox"> ルート宛先・次ホップのIPアドレスも取得する</label>
+      <p>IPアドレスは社内ネットワーク構成などの機微情報です。チェックした場合のみ取得し、調査結果とCSVに含めます。チェックしない場合はIPアドレスを除いたルート情報を取得します。</p>
+    </section>
+
     <section class="status-panel" aria-live="polite">
       <div>
         <h2 id="category-title">PC情報</h2>
@@ -82,6 +87,8 @@ const description = document.querySelector<HTMLParagraphElement>("#category-desc
 const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-category]")];
 const levelSelect = document.querySelector<HTMLSelectElement>("#collection-level");
 const exportButton = document.querySelector<HTMLButtonElement>("#export-button");
+const networkSensitivePanel = document.querySelector<HTMLElement>("#network-sensitive-panel");
+const includeSensitiveRoutes = document.querySelector<HTMLInputElement>("#include-sensitive-routes");
 
 let currentCategory = "pc";
 let currentLevel = "standard";
@@ -138,7 +145,10 @@ function valueText(item: CollectedItem): string {
   const value = item.value.value;
   if (item.value.type === "boolean") return value === true ? "はい" : value === false ? "いいえ" : "—";
   if (item.value.type === "bytes" && typeof value === "number") return `${new Intl.NumberFormat("ja-JP").format(value)} byte`;
-  if (item.value.type === "duration_ms" && typeof value === "number") return `${new Intl.NumberFormat("ja-JP").format(value)} ms`;
+  if (item.value.type === "duration_ms" && typeof value === "number") {
+    if ((item.item_id === "route_valid_lifetime" || item.item_id === "route_preferred_lifetime") && value === 4_294_967_295_000) return "無期限";
+    return `${new Intl.NumberFormat("ja-JP").format(value)} ms`;
+  }
   if (typeof value === "number") return new Intl.NumberFormat("ja-JP", { maximumFractionDigits: 2 }).format(value);
   return String(value);
 }
@@ -180,6 +190,7 @@ function setCategory(category: string): void {
     tab.classList.toggle("active", selected);
     tab.setAttribute("aria-selected", String(selected));
   }
+  if (networkSensitivePanel) networkSensitivePanel.hidden = category !== "network";
   renderResults(resultsByCategory.get(category) ?? []);
   updateExportButton();
 }
@@ -198,6 +209,7 @@ async function collect(): Promise<void> {
     const items = await invoke<CollectedItem[]>("collect_category", {
       categoryId: requestedCategory,
       collectionLevel: requestedLevel,
+      includeSensitiveRoutes: requestedCategory === "network" && includeSensitiveRoutes?.checked === true,
     });
     resultsByCategory.set(requestedCategory, items);
     if (currentCategory === requestedCategory) renderResults(items);

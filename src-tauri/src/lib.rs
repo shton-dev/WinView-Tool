@@ -24,7 +24,7 @@ fn app_status() -> String {
     format!("{core} / {collectors} / {platform} / {export}")
 }
 
-fn collect_category_blocking(category: String, level: String) -> Result<Vec<CollectedItem>, String> {
+fn collect_category_blocking(category: String, level: String, include_sensitive_routes: bool) -> Result<Vec<CollectedItem>, String> {
     let category_id = CategoryId::new(category.clone()).map_err(|error| error.to_string())?;
     let collection_level = match level.as_str() {
         "basic" => CollectionLevel::Basic,
@@ -33,10 +33,18 @@ fn collect_category_blocking(category: String, level: String) -> Result<Vec<Coll
         _ => return Err(format!("未対応の調査レベルです: {level}")),
     };
     let metadata = builtin_registry().map_err(|error| error.to_string())?;
-    let requested: Vec<ItemId> = metadata.items_for_level(collection_level)
+    let mut requested: Vec<ItemId> = metadata.items_for_level(collection_level)
         .filter(|definition| definition.category_id == category_id)
         .map(|definition| definition.id.clone())
         .collect();
+    if category == "network" && include_sensitive_routes {
+        for id in ["route_destination", "route_next_hop"] {
+            let item_id = ItemId::new(id).map_err(|error| error.to_string())?;
+            if metadata.item(&item_id).is_some() && !requested.contains(&item_id) {
+                requested.push(item_id);
+            }
+        }
+    }
     let mut providers = ProviderRegistry::default();
     providers.register(Arc::new(WindowsSystemProvider)).map_err(|error| error.to_string())?;
     providers.register(Arc::new(WmiHardwareProvider)).map_err(|error| error.to_string())?;
@@ -63,8 +71,8 @@ fn collect_category_blocking(category: String, level: String) -> Result<Vec<Coll
 }
 
 #[tauri::command]
-async fn collect_category(category_id: String, collection_level: String) -> Result<Vec<CollectedItem>, String> {
-    tauri::async_runtime::spawn_blocking(move || collect_category_blocking(category_id, collection_level))
+async fn collect_category(category_id: String, collection_level: String, include_sensitive_routes: bool) -> Result<Vec<CollectedItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || collect_category_blocking(category_id, collection_level, include_sensitive_routes))
         .await
         .map_err(|error| error.to_string())?
 }

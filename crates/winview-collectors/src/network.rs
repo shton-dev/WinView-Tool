@@ -21,6 +21,9 @@ impl Default for NetworkCollector {
                 "network_adapter_mtu", "network_adapter_admin_status", "network_adapter_oper_status",
                 "network_adapter_virtual", "ipv4_prefix_length", "ipv4_subnet_mask",
                 "ipv4_dhcp_enabled", "dhcp_enabled", "dns_suffix",
+                "route_family", "route_destination", "route_prefix_length", "route_next_hop",
+                "route_interface_index", "route_metric", "route_protocol", "route_origin",
+                "route_age", "route_valid_lifetime", "route_preferred_lifetime", "route_is_default",
             ].into_iter().map(|id| ItemId::new(id).expect("static item id")).collect(),
         }
     }

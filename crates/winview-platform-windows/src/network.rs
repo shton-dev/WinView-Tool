@@ -1,6 +1,6 @@
 //! NetworkカテゴリのWindows WMI Provider。
 //! IPアドレス、MACアドレス、GUID、DNSサーバー、ルート宛先等の機微情報は取得しない。
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{net::IpAddr, time::{SystemTime, UNIX_EPOCH}};
 use winview_core::{
     CategoryId, CollectionErrorInfo, CollectionStatus, CollectedItem, ErrorDomain, InstanceId,
     ItemId, Provider, ProviderCapabilities, ProviderContext, ProviderError, ProviderId,
@@ -14,6 +14,9 @@ const ITEMS: &[&str] = &[
     "network_adapter_mtu", "network_adapter_admin_status", "network_adapter_oper_status",
     "network_adapter_virtual", "ipv4_prefix_length", "ipv4_subnet_mask",
     "ipv4_dhcp_enabled", "dhcp_enabled", "dns_suffix",
+    "route_family", "route_destination", "route_prefix_length", "route_next_hop",
+    "route_interface_index", "route_metric", "route_protocol", "route_origin",
+    "route_age", "route_valid_lifetime", "route_preferred_lifetime", "route_is_default",
 ];
 
 #[cfg(target_os = "windows")]
@@ -46,6 +49,93 @@ mod windows_impl {
     pub fn configurations(con: &WMIConnection) -> Result<Vec<ConfigurationRecord>, String> {
         con.raw_query::<ConfigurationRecord>("SELECT Index, DHCPEnabled, IPSubnet, MTU, DNSDomain FROM Win32_NetworkAdapterConfiguration").map_err(|e| e.to_string())
     }
+}
+
+
+#[derive(Debug, Clone)]
+struct RouteSnapshot {
+    family: &'static str,
+    destination: std::net::IpAddr,
+    prefix_length: u8,
+    next_hop: std::net::IpAddr,
+    interface_index: u32,
+    metric: u32,
+    protocol: String,
+    origin: String,
+    age_seconds: u32,
+    valid_lifetime_seconds: u32,
+    preferred_lifetime_seconds: u32,
+}
+
+#[cfg(target_os = "windows")]
+mod route_api {
+    use super::RouteSnapshot;
+    use std::{net::{IpAddr, Ipv4Addr, Ipv6Addr}, ptr};
+    use windows::Win32::{
+        NetworkManagement::IpHelper::{FreeMibTable, GetIpForwardTable2, MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2},
+        Networking::WinSock::{ADDRESS_FAMILY, SOCKADDR_INET},
+    };
+
+    struct MibTable(*mut MIB_IPFORWARD_TABLE2);
+    impl Drop for MibTable {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { FreeMibTable(self.0.cast()); }
+            }
+        }
+    }
+
+    unsafe fn sockaddr_to_ip(address: &SOCKADDR_INET) -> Option<IpAddr> {
+        match unsafe { address.si_family.0 } {
+            2 => Some(IpAddr::V4(Ipv4Addr::from(unsafe { address.Ipv4.sin_addr }))),
+            23 => Some(IpAddr::V6(Ipv6Addr::from(unsafe { address.Ipv6.sin6_addr }))),
+            _ => None,
+        }
+    }
+
+    pub fn collect_routes() -> Result<Vec<RouteSnapshot>, String> {
+        let mut raw_table: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
+        let result = unsafe { GetIpForwardTable2(ADDRESS_FAMILY(0), &mut raw_table) };
+        let table = MibTable(raw_table);
+        if result != 0 {
+            // ERROR_NOT_FOUND: 指定されたファミリーの経路が存在しない。
+            if result == 1168 { return Ok(Vec::new()); }
+            return Err(format!("GetIpForwardTable2 failed: Win32 error {result}"));
+        }
+        if table.0.is_null() { return Ok(Vec::new()); }
+
+        let count = unsafe { (*table.0).NumEntries as usize };
+        let first = unsafe { ptr::addr_of!((*table.0).Table).cast::<MIB_IPFORWARD_ROW2>() };
+        let mut routes = Vec::with_capacity(count);
+        for index in 0..count {
+            // Table2の可変長配列はAPI所有メモリ。各要素は構造体境界で読み取る。
+            let row = unsafe { first.add(index).read_unaligned() };
+            let destination = unsafe { sockaddr_to_ip(&row.DestinationPrefix.Prefix) }
+                .ok_or_else(|| format!("ルート宛先のアドレスファミリーが不正です: {}", index))?;
+            let next_hop = unsafe { sockaddr_to_ip(&row.NextHop) }
+                .ok_or_else(|| format!("ルート次ホップのアドレスファミリーが不正です: {}", index))?;
+            let family = if destination.is_ipv4() { "ipv4" } else { "ipv6" };
+            routes.push(RouteSnapshot {
+                family,
+                destination,
+                prefix_length: row.DestinationPrefix.PrefixLength,
+                next_hop,
+                interface_index: row.InterfaceIndex,
+                metric: row.Metric,
+                protocol: format!("{:?}", row.Protocol),
+                origin: format!("{:?}", row.Origin),
+                age_seconds: row.Age,
+                valid_lifetime_seconds: row.ValidLifetime,
+                preferred_lifetime_seconds: row.PreferredLifetime,
+            });
+        }
+        Ok(routes)
+    }
+}
+
+#[cfg(test)]
+fn is_default_route(destination: std::net::IpAddr, prefix_length: u8) -> bool {
+    prefix_length == 0 && destination.is_unspecified()
 }
 
 impl NetworkWmiProvider {
@@ -115,6 +205,39 @@ impl NetworkWmiProvider {
                 items.push(Self::make_item(id,Some(InstanceId::new(format!("adapter_{index}")).unwrap()),value,None,&provider,&at));
             }
         }
+
+        let route_requested = request.item_ids.iter().any(|item| item.as_str().starts_with("route_"));
+        if route_requested {
+            let routes = route_api::collect_routes().map_err(ProviderError::Failed)?;
+            let mut ordinals = std::collections::BTreeMap::<(String, u32), usize>::new();
+            for route in &routes {
+                let key = (route.family.to_string(), route.interface_index);
+                let ordinal = ordinals.entry(key).or_default();
+                let instance = InstanceId::new(format!("route_{}_if{}_{}", route.family, route.interface_index, *ordinal))
+                    .expect("route instance id is valid");
+                *ordinal += 1;
+                let default_route = route.prefix_length == 0 && route.destination.is_unspecified();
+                for requested in request.item_ids.iter().filter(|item| item.as_str().starts_with("route_")) {
+                    let id = requested.as_str();
+                    let value = match id {
+                        "route_family" => Some(TypedValue::String(route.family.into())),
+                        "route_destination" => Some(TypedValue::IpAddress(route.destination.to_string())),
+                        "route_prefix_length" => Some(TypedValue::UInt64(u64::from(route.prefix_length))),
+                        "route_next_hop" => Some(TypedValue::IpAddress(route.next_hop.to_string())),
+                        "route_interface_index" => Some(TypedValue::UInt64(u64::from(route.interface_index))),
+                        "route_metric" => Some(TypedValue::UInt64(u64::from(route.metric))),
+                        "route_protocol" => Some(TypedValue::String(route.protocol.clone())),
+                        "route_origin" => Some(TypedValue::String(route.origin.clone())),
+                        "route_age" => Some(TypedValue::DurationMs(u64::from(route.age_seconds) * 1000)),
+                        "route_valid_lifetime" => Some(TypedValue::DurationMs(u64::from(route.valid_lifetime_seconds) * 1000)),
+                        "route_preferred_lifetime" => Some(TypedValue::DurationMs(u64::from(route.preferred_lifetime_seconds) * 1000)),
+                        "route_is_default" => Some(TypedValue::Boolean(default_route)),
+                        _ => return Err(ProviderError::Unsupported),
+                    };
+                    items.push(Self::make_item(id, Some(instance.clone()), value, None, &provider, &at));
+                }
+            }
+        }
         Ok(ProviderResponse { items })
     }
 }
@@ -147,6 +270,14 @@ mod tests {
         assert_eq!(NetworkWmiProvider::ipv4_mask_prefix("255.0.255.0"),None);
         assert_eq!(NetworkWmiProvider::ipv4_mask_prefix("not-an-address"),None);
     }
+    #[test]
+    fn identifies_ipv4_and_ipv6_default_routes() {
+        assert!(is_default_route("0.0.0.0".parse().unwrap(), 0));
+        assert!(is_default_route("::".parse().unwrap(), 0));
+        assert!(!is_default_route("192.168.0.0".parse().unwrap(), 24));
+        assert!(!is_default_route("::".parse().unwrap(), 64));
+    }
+
     #[test]
     fn connection_status_mapping_is_stable() {
         assert_eq!(NetworkWmiProvider::status_code(2),"connected");

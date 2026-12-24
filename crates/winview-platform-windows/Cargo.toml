@@ -13,7 +13,9 @@ windows = { version = "0.61", features = [
   "Win32_System_SystemInformation",
   "Win32_System_Registry",
   "Win32_Storage_FileSystem",
-  "Win32_System_Power"
+  "Win32_System_Power",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_Networking_WinSock"
 ] }
 serde = { version = "1", features = ["derive"] }
 wmi = "0.18.4"

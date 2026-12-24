@@ -70,3 +70,9 @@ footer { padding: 16px 2px 0; color: #7b8798; font-size: 11px; }
   tbody tr:hover { background: #26303d; }
   td.empty { color: #aab4c4; }
 }
+
+
+.network-sensitive-panel { margin: 0 0 16px; padding: 12px 16px; border: 1px solid var(--border, #d0d7de); border-radius: 10px; }
+.network-sensitive-panel[hidden] { display: none; }
+.network-sensitive-panel label { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.network-sensitive-panel p { margin: 6px 0 0 24px; font-size: 0.9rem; color: var(--muted, #667085); }
