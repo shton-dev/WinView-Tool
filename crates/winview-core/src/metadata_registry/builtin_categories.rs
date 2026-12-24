@@ -1,5 +1,4 @@
-use crate::CategoryDefinition;
-use crate::CategoryId;
+use crate::{CategoryDefinition, CategoryId};
 
 pub(super) fn definitions() -> Vec<CategoryDefinition> {
     vec![
