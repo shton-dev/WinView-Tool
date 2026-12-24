@@ -200,6 +200,7 @@ async function collect(): Promise<void> {
     isCollecting = false;
     button.disabled = false;
     button.textContent = "調査開始";
+    updateExportButton();
   }
 }
 

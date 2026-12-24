@@ -92,7 +92,7 @@ async fn export_csv(
         if path.extension().is_none() {
             path.set_extension("csv");
         }
-        if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("csv")) {
+        if !path.extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("csv")) {
             return Err("保存先の拡張子は.csvを指定してください".into());
         }
 
