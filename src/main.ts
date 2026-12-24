@@ -126,6 +126,10 @@ const labels: Record<string, string> = {
   network_adapter_virtual: "仮想アダプター", ipv4_prefix_length: "IPv4プレフィックス長",
   ipv4_subnet_mask: "IPv4サブネットマスク", ipv4_dhcp_enabled: "IPv4 DHCP有効",
   dhcp_enabled: "DHCP有効", dns_suffix: "DNSサフィックス",
+  route_family: "経路アドレスファミリー", route_destination: "経路宛先", route_prefix_length: "宛先プレフィックス長",
+  route_next_hop: "次ホップ", route_interface_index: "経路インターフェースIndex", route_metric: "ルートメトリック",
+  route_protocol: "ルートプロトコル", route_origin: "ルート由来", route_age: "経路経過時間",
+  route_valid_lifetime: "有効Lifetime", route_preferred_lifetime: "優先Lifetime", route_is_default: "デフォルトルート",
   cpu_name: "CPU名称", cpu_vendor: "CPUベンダーID", cpu_vendor_name: "CPUメーカー",
   cpu_architecture: "CPUアーキテクチャ", cpu_socket: "CPUソケット", cpu_package_count: "CPUパッケージ数",
   cpu_physical_cores: "物理コア数", cpu_logical_processors: "論理プロセッサ数",
@@ -181,6 +185,7 @@ function renderResults(items: CollectedItem[]): void {
 }
 
 function setCategory(category: string): void {
+  if (category !== "network" && includeSensitiveRoutes) includeSensitiveRoutes.checked = false;
   currentCategory = category;
   const info = categoryInfo[category];
   if (title) title.textContent = info.title;

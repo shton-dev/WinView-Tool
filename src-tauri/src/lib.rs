@@ -7,7 +7,7 @@ use std::{
 use tauri_plugin_dialog::DialogExt;
 use winview_core::{
     builtin_registry, CategoryId, CollectionLevel, CollectionSession, CollectedItem, Collector,
-    ItemId, ProviderContext, ProviderRegistry,
+    ItemId, MetadataRegistry, ProviderContext, ProviderRegistry,
 };
 use winview_collectors::{cpu::CpuCollector, network::NetworkCollector, pc::PcCollector};
 use winview_platform_windows::{
@@ -24,6 +24,27 @@ fn app_status() -> String {
     format!("{core} / {collectors} / {platform} / {export}")
 }
 
+fn requested_items_for_category(
+    metadata: &MetadataRegistry,
+    category_id: &CategoryId,
+    level: CollectionLevel,
+    include_sensitive_routes: bool,
+) -> Result<Vec<ItemId>, String> {
+    let mut requested: Vec<ItemId> = metadata.items_for_level(level)
+        .filter(|definition| definition.category_id == *category_id)
+        .map(|definition| definition.id.clone())
+        .collect();
+    if category_id.as_str() == "network" && include_sensitive_routes {
+        for id in ["route_destination", "route_next_hop"] {
+            let item_id = ItemId::new(id).map_err(|error| error.to_string())?;
+            if metadata.item(&item_id).is_some() && !requested.contains(&item_id) {
+                requested.push(item_id);
+            }
+        }
+    }
+    Ok(requested)
+}
+
 fn collect_category_blocking(category: String, level: String, include_sensitive_routes: bool) -> Result<Vec<CollectedItem>, String> {
     let category_id = CategoryId::new(category.clone()).map_err(|error| error.to_string())?;
     let collection_level = match level.as_str() {
@@ -33,18 +54,7 @@ fn collect_category_blocking(category: String, level: String, include_sensitive_
         _ => return Err(format!("未対応の調査レベルです: {level}")),
     };
     let metadata = builtin_registry().map_err(|error| error.to_string())?;
-    let mut requested: Vec<ItemId> = metadata.items_for_level(collection_level)
-        .filter(|definition| definition.category_id == category_id)
-        .map(|definition| definition.id.clone())
-        .collect();
-    if category == "network" && include_sensitive_routes {
-        for id in ["route_destination", "route_next_hop"] {
-            let item_id = ItemId::new(id).map_err(|error| error.to_string())?;
-            if metadata.item(&item_id).is_some() && !requested.contains(&item_id) {
-                requested.push(item_id);
-            }
-        }
-    }
+    let requested = requested_items_for_category(&metadata, &category_id, collection_level, include_sensitive_routes)?;
     let mut providers = ProviderRegistry::default();
     providers.register(Arc::new(WindowsSystemProvider)).map_err(|error| error.to_string())?;
     providers.register(Arc::new(WmiHardwareProvider)).map_err(|error| error.to_string())?;
@@ -120,6 +130,34 @@ async fn export_csv(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sensitive_route_addresses_require_explicit_consent() {
+        let metadata = builtin_registry().unwrap();
+        let category = CategoryId::new("network").unwrap();
+        let denied = requested_items_for_category(&metadata, &category, CollectionLevel::Full, false).unwrap();
+        assert!(!denied.iter().any(|id| matches!(id.as_str(), "route_destination" | "route_next_hop")));
+        assert!(!denied.iter().any(|id| id.as_str() == "network_adapter_mac"));
+
+        let allowed = requested_items_for_category(&metadata, &category, CollectionLevel::Full, true).unwrap();
+        assert!(allowed.iter().any(|id| id.as_str() == "route_destination"));
+        assert!(allowed.iter().any(|id| id.as_str() == "route_next_hop"));
+        assert!(!allowed.iter().any(|id| id.as_str() == "network_adapter_mac"));
+    }
+
+    #[test]
+    fn sensitive_route_consent_does_not_affect_other_categories() {
+        let metadata = builtin_registry().unwrap();
+        let category = CategoryId::new("cpu").unwrap();
+        let normal = requested_items_for_category(&metadata, &category, CollectionLevel::Full, false).unwrap();
+        let with_route_consent = requested_items_for_category(&metadata, &category, CollectionLevel::Full, true).unwrap();
+        assert_eq!(normal, with_route_consent);
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

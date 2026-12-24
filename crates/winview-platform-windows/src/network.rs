@@ -1,6 +1,6 @@
 //! NetworkカテゴリのWindows WMI Provider。
-//! IPアドレス、MACアドレス、GUID、DNSサーバー、ルート宛先等の機微情報は取得しない。
-use std::{net::IpAddr, time::{SystemTime, UNIX_EPOCH}};
+//! IPアドレス等の機微情報は、UIからの個別許可がある項目だけ取得する。
+use std::time::{SystemTime, UNIX_EPOCH};
 use winview_core::{
     CategoryId, CollectionErrorInfo, CollectionStatus, CollectedItem, ErrorDomain, InstanceId,
     ItemId, Provider, ProviderCapabilities, ProviderContext, ProviderError, ProviderId,
