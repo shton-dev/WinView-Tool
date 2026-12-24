@@ -42,6 +42,7 @@ app.innerHTML = `
           <option value="full">Full</option>
         </select>
         <button id="collect-button" class="primary-button" type="button">調査開始</button>
+        <button id="export-button" class="secondary-button" type="button" disabled>CSV保存</button>
       </div>
     </section>
 
@@ -79,10 +80,13 @@ const title = document.querySelector<HTMLHeadingElement>("#category-title");
 const description = document.querySelector<HTMLParagraphElement>("#category-description");
 const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-category]")];
 const levelSelect = document.querySelector<HTMLSelectElement>("#collection-level");
+const exportButton = document.querySelector<HTMLButtonElement>("#export-button");
 
 let currentCategory = "pc";
 let currentLevel = "standard";
 let isCollecting = false;
+let isExporting = false;
+const resultsByCategory = new Map<string, CollectedItem[]>();
 
 const categoryInfo: Record<string, { title: string; description: string }> = {
   pc: { title: "PC情報", description: "Windows、ハードウェア、メモリ、ストレージ、ディスプレイ、電源情報を調査します。" },
@@ -167,15 +171,8 @@ function setCategory(category: string): void {
     tab.classList.toggle("active", selected);
     tab.setAttribute("aria-selected", String(selected));
   }
-  if (count) count.textContent = "未調査";
-  if (body) {
-    body.replaceChildren();
-    const row = body.insertRow();
-    const cell = row.insertCell();
-    cell.colSpan = 5;
-    cell.className = "empty";
-    cell.textContent = "「調査開始」を押すと結果が表示されます。";
-  }
+  renderResults(resultsByCategory.get(category) ?? []);
+  updateExportButton();
 }
 
 async function collect(): Promise<void> {
@@ -191,7 +188,9 @@ async function collect(): Promise<void> {
       categoryId: currentCategory,
       collectionLevel: currentLevel,
     });
+    resultsByCategory.set(currentCategory, items);
     renderResults(items);
+    updateExportButton();
     status.textContent = `調査完了: ${items.length} 件`;
     status.dataset.state = "success";
   } catch (error) {
@@ -204,10 +203,49 @@ async function collect(): Promise<void> {
   }
 }
 
+
+function updateExportButton(): void {
+  if (exportButton) {
+    const hasItems = [...resultsByCategory.values()].some(items => items.length > 0);
+    exportButton.disabled = !hasItems || isExporting || isCollecting;
+  }
+}
+
+async function exportResults(): Promise<void> {
+  if (!exportButton || isExporting) return;
+  const allItems = [...resultsByCategory.values()].flat();
+  if (allItems.length === 0) return;
+
+  isExporting = true;
+  updateExportButton();
+  exportButton.textContent = "保存中...";
+  if (status) {
+    status.textContent = "CSVを準備しています...";
+    status.dataset.state = "working";
+  }
+  try {
+    const savedPath = await invoke<string | null>("export_csv", { items: allItems });
+    if (status) {
+      status.textContent = savedPath ? `CSVを保存しました: ${savedPath}` : "CSV保存をキャンセルしました。";
+      status.dataset.state = savedPath ? "success" : "working";
+    }
+  } catch (error) {
+    if (status) {
+      status.textContent = `CSV保存に失敗しました: ${String(error)}`;
+      status.dataset.state = "error";
+    }
+  } finally {
+    isExporting = false;
+    exportButton.textContent = "CSV保存";
+    updateExportButton();
+  }
+}
+
 for (const tab of tabs) {
   tab.addEventListener("click", () => setCategory(tab.dataset.category ?? "pc"));
 }
 button?.addEventListener("click", () => void collect());
+exportButton?.addEventListener("click", () => void exportResults());
 
 if (status) {
   void invoke<string>("app_status")

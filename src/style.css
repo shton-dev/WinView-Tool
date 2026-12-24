@@ -24,6 +24,9 @@ h1 { margin: 0; font-size: 27px; }
 .primary-button { border: 0; border-radius: 8px; padding: 10px 22px; color: #fff; background: #205da8; font-weight: 600; cursor: pointer; }
 .primary-button:hover { background: #174b8b; }
 .primary-button:disabled { opacity: .6; cursor: wait; }
+.secondary-button { border: 1px solid #b9c5d5; border-radius: 8px; padding: 9px 16px; color: #27415f; background: #fff; cursor: pointer; }
+.secondary-button:hover:not(:disabled) { background: #edf4fc; }
+.secondary-button:disabled { opacity: .45; cursor: not-allowed; }
 .status-panel, .results-panel { border: 1px solid #d9dee7; border-radius: 10px; background: #fff; }
 .status-panel { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 20px 22px; }
 .status-panel h2, .results-heading h2 { margin: 0; font-size: 17px; }
@@ -58,6 +61,8 @@ footer { padding: 16px 2px 0; color: #7b8798; font-size: 11px; }
   .tab { color: #aab4c4; }
   .toolbar-actions label { color: #aab4c4; }
   .toolbar-actions select { color: #e5e7eb; background: #202630; border-color: #495568; }
+  .secondary-button { color: #d9e7fa; background: #202630; border-color: #495568; }
+  .secondary-button:hover:not(:disabled) { background: #29394c; }
   .tab.active { color: #e5efff; background: #34445a; }
   .status-panel, .results-panel { background: #202630; border-color: #343b48; }
   .results-heading, th, td { border-color: #343b48; }

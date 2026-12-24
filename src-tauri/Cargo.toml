@@ -13,3 +13,4 @@ winview-core = { path = "../crates/winview-core" }
 winview-collectors = { path = "../crates/winview-collectors" }
 winview-platform-windows = { path = "../crates/winview-platform-windows" }
 winview-export-csv = { path = "../crates/winview-export-csv" }
+tauri-plugin-dialog = "2"

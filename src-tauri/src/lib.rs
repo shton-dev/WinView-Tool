@@ -1,4 +1,10 @@
-use std::sync::Arc;
+use std::{
+    fs::OpenOptions,
+    io::Write,
+    path::PathBuf,
+    sync::Arc,
+};
+use tauri_plugin_dialog::DialogExt;
 use winview_core::{
     builtin_registry, CategoryId, CollectionLevel, CollectionSession, CollectedItem, Collector,
     ItemId, ProviderContext, ProviderRegistry,
@@ -7,6 +13,7 @@ use winview_collectors::{cpu::CpuCollector, pc::PcCollector};
 use winview_platform_windows::{
     cpu::CpuWmiProvider, wmi::WmiHardwareProvider, WindowsSystemProvider,
 };
+use winview_export_csv::export_csv as build_csv;
 
 #[tauri::command]
 fn app_status() -> String {
@@ -60,10 +67,56 @@ async fn collect_category(category_id: String, collection_level: String) -> Resu
         .map_err(|error| error.to_string())?
 }
 
+
+#[tauri::command]
+async fn export_csv(
+    app: tauri::AppHandle,
+    items: Vec<CollectedItem>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if items.is_empty() {
+            return Err("CSVに保存する調査結果がありません".to_string());
+        }
+        let metadata = builtin_registry().map_err(|error| error.to_string())?;
+        let bytes = build_csv(&items, &metadata)?;
+
+        let selected = app
+            .dialog()
+            .file()
+            .add_filter("CSVファイル", &["csv"])
+            .blocking_save_file();
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let mut path: PathBuf = selected.into_path().map_err(|error| error.to_string())?;
+        if path.extension().is_none() {
+            path.set_extension("csv");
+        }
+        if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("csv")) {
+            return Err("保存先の拡張子は.csvを指定してください".into());
+        }
+
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|error| format!("ファイルを作成できません。既存ファイルは上書きしません: {error}"))?;
+        if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("CSVの書き込みに失敗しました: {error}"));
+        }
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![app_status, collect_category])
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![app_status, collect_category, export_csv])
         .run(tauri::generate_context!())
         .expect("WinView Toolの起動に失敗しました");
 }
