@@ -201,9 +201,9 @@ function setCategory(category: string): void {
 }
 
 async function collect(): Promise<void> {
-  if (!button || !status || isCollecting) return;
+  if (!button || !status || isCollecting || isExporting) return;
   isCollecting = true;
-  button.disabled = true;
+  updateExportButton();
   button.textContent = "調査中...";
   status.textContent = "情報を取得しています...";
   status.dataset.state = "working";
@@ -234,6 +234,7 @@ async function collect(): Promise<void> {
 
 
 function updateExportButton(): void {
+  if (button) button.disabled = isCollecting || isExporting;
   if (exportButton) {
     const hasItems = [...resultsByCategory.values()].some(items => items.length > 0);
     exportButton.disabled = !hasItems || isExporting || isCollecting;
@@ -241,7 +242,7 @@ function updateExportButton(): void {
 }
 
 async function exportResults(): Promise<void> {
-  if (!exportButton || isExporting) return;
+  if (!exportButton || isExporting || isCollecting) return;
   const allItems = [...resultsByCategory.values()].flat();
   if (allItems.length === 0) return;
 
