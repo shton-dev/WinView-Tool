@@ -1,7 +1,6 @@
-use std::sync::Arc;
 use winview_core::{
     CategoryId, Collector, CollectorId, CollectorError, CollectedItem, ItemId,
-    Provider, ProviderContext, ProviderError, ProviderId, ProviderRegistry, ProviderRequest,
+    ProviderContext, ProviderId, ProviderRegistry, ProviderRequest,
 };
 
 /// PCカテゴリのWindows API系・WMI系取得を統合するCollector。
@@ -66,6 +65,8 @@ impl Collector for PcCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use winview_core::{Provider, ProviderError};
     use winview_core::{ProviderCapabilities,ProviderResponse};
     struct FakeProvider{id:ProviderId,expected:usize}
     impl Provider for FakeProvider {
