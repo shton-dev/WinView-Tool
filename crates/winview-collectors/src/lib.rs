@@ -1,6 +1,6 @@
-//! PC / CPU / Network / Appli / Printer / Device / WMI / Update / Task / SecurityのCollector。
-//! 各カテゴリの調査処理は後続工程で追加する。
+//! カテゴリ別Collector実装。
+//! Collectorは取得対象の選定とProvider呼び出しを担当し、Windows APIの詳細を持たない。
 
-pub fn collectors_status() -> &'static str {
-    "WinView Collectors ready"
-}
+pub mod pc;
+
+pub fn collectors_status() -> &'static str { "WinView Collectors ready" }

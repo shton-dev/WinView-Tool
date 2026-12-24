@@ -19,7 +19,7 @@ pub use metadata_registry::{
 };
 pub use models::{CollectedItem, CollectionStatus};
 pub use provider::{
-    Provider, ProviderCapabilities, ProviderContext, ProviderError, ProviderRegistry,
+    CollectorError, Provider, ProviderCapabilities, ProviderContext, ProviderError, ProviderRegistry,
     ProviderRequest, ProviderResponse,
 };
 
