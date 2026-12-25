@@ -44,6 +44,7 @@ const ITEMS: &[&str] = &[
     "dns_search_list",
     "dns_suffix_devolution",
     "interface_metric_ipv4",
+    "interface_ipv6_enabled",
     "interface_metric_ipv6",
     "interface_forwarding",
     "interface_weak_host_send",
@@ -290,6 +291,73 @@ mod interface_api {
         };
         let family = if row.Family.0 == 2 { "ipv4" } else { "ipv6" };
         Some((format!("interface_{index}_{family}"), value))
+    }
+
+    pub fn ipv6_enabled() -> Result<Vec<(String, TypedValue)>, String> {
+        use windows::Win32::{
+            Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA},
+            NetworkManagement::IpHelper::{
+                GAA_FLAG_INCLUDE_ALL_INTERFACES, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+                GAA_FLAG_SKIP_MULTICAST, GAA_FLAG_SKIP_UNICAST, GetAdaptersAddresses,
+                IP_ADAPTER_ADDRESSES_LH,
+            },
+        };
+
+        // IPアドレスのリストを要求せず、有効状態のフラグだけを使用する。
+        let flags = GAA_FLAG_INCLUDE_ALL_INTERFACES
+            | GAA_FLAG_SKIP_UNICAST
+            | GAA_FLAG_SKIP_ANYCAST
+            | GAA_FLAG_SKIP_MULTICAST
+            | GAA_FLAG_SKIP_DNS_SERVER;
+        let mut bytes = 15_000_u32;
+        for _ in 0..3 {
+            if bytes > 16 * 1024 * 1024 {
+                return Err("GetAdaptersAddresses buffer too large".into());
+            }
+            let size = std::mem::size_of::<IP_ADAPTER_ADDRESSES_LH>();
+            let count = (bytes as usize).div_ceil(size);
+            let mut buffer = vec![IP_ADAPTER_ADDRESSES_LH::default(); count.max(1)];
+            let status = unsafe {
+                GetAdaptersAddresses(0, flags, None, Some(buffer.as_mut_ptr()), &mut bytes)
+            };
+            if status == ERROR_BUFFER_OVERFLOW.0 {
+                continue;
+            }
+            if status == ERROR_NO_DATA.0 {
+                return Ok(Vec::new());
+            }
+            if status != ERROR_SUCCESS.0 {
+                return Err(format!("GetAdaptersAddresses failed: {status}"));
+            }
+            let mut result = Vec::new();
+            let mut current = buffer.as_ptr();
+            let start = current as usize;
+            let end = start + buffer.len() * size;
+            let mut seen = std::collections::BTreeSet::new();
+            while !current.is_null() {
+                let address = current as usize;
+                if address < start
+                    || address.checked_add(size).is_none_or(|last| last > end)
+                    || !address.is_multiple_of(std::mem::align_of::<IP_ADAPTER_ADDRESSES_LH>())
+                    || !seen.insert(address)
+                {
+                    return Err("Invalid GetAdaptersAddresses list".into());
+                }
+                let row = unsafe { &*current };
+                let index = unsafe { row.Anonymous1.Anonymous.IfIndex };
+                let index = if index == 0 { row.Ipv6IfIndex } else { index };
+                let instance = if index == 0 {
+                    format!("interface_luid_{:016X}", unsafe { row.Luid.Value })
+                } else {
+                    format!("interface_{index}")
+                };
+                let enabled = unsafe { row.Anonymous2.Flags } & 0x0100 != 0;
+                result.push((instance, TypedValue::Boolean(enabled)));
+                current = row.Next;
+            }
+            return Ok(result);
+        }
+        Err("GetAdaptersAddresses buffer changed repeatedly".into())
     }
 
     pub fn alias(index: u32) -> Option<String> {
@@ -752,10 +820,46 @@ impl NetworkWmiProvider {
 
         proxy::collect(&mut items, request, &provider, &at);
 
+        if request
+            .item_ids
+            .iter()
+            .any(|item| item.as_str() == "interface_ipv6_enabled")
+        {
+            match interface_api::ipv6_enabled() {
+                Ok(rows) if !rows.is_empty() => {
+                    for (instance, value) in rows {
+                        items.push(Self::make_item(
+                            "interface_ipv6_enabled",
+                            Some(InstanceId::new(instance).unwrap()),
+                            Some(value),
+                            None,
+                            &provider,
+                            &at,
+                        ));
+                    }
+                }
+                result => {
+                    let mut item = Self::make_item(
+                        "interface_ipv6_enabled",
+                        None,
+                        None,
+                        result.as_ref().err().map(String::as_str),
+                        &provider,
+                        &at,
+                    );
+                    if let Some(error) = item.error.as_mut() {
+                        error.domain = ErrorDomain::Win32;
+                        error.code = "NETWORK_INTERFACE_QUERY_FAILED".into();
+                    }
+                    items.push(item);
+                }
+            }
+        }
+
         let interface_requested = request
             .item_ids
             .iter()
-            .any(|item| item.as_str().starts_with("interface_"));
+            .any(|item| item.as_str().starts_with("interface_") && item.as_str() != "interface_ipv6_enabled");
         if interface_requested {
             let (interfaces, interface_error) = match interface_api::collect_interfaces() {
                 Ok(rows) => (rows, None),
@@ -764,7 +868,7 @@ impl NetworkWmiProvider {
             for requested in request
                 .item_ids
                 .iter()
-                .filter(|item| item.as_str().starts_with("interface_"))
+                .filter(|item| item.as_str().starts_with("interface_") && item.as_str() != "interface_ipv6_enabled")
             {
                 let id = requested.as_str();
                 let mut found = false;
