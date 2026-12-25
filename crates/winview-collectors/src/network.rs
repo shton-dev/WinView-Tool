@@ -17,6 +17,8 @@ impl Default for NetworkCollector {
                 "network_adapter_name",
                 "network_adapter_description",
                 "network_adapter_index",
+                "network_adapter_guid",
+                "network_adapter_mac",
                 "network_adapter_luid",
                 "network_adapter_type",
                 "network_adapter_status",
