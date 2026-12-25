@@ -34,8 +34,11 @@ fn allowed_network_item(id: &str, permissions: &[String]) -> bool {
         "route_destination" | "route_next_hop" => "routes",
         "network_adapter_guid" => "adapter_guid",
         "network_adapter_mac" => "adapter_mac",
-        "proxy_winhttp_server" | "proxy_winhttp_bypass" | "proxy_user_server"
-        | "proxy_user_bypass" | "proxy_pac_url" => "proxy",
+        "proxy_winhttp_server"
+        | "proxy_winhttp_bypass"
+        | "proxy_user_server"
+        | "proxy_user_bypass"
+        | "proxy_pac_url" => "proxy",
         _ => return false,
     };
     permissions.iter().any(|permission| permission == group)
