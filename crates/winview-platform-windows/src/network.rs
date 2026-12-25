@@ -991,13 +991,7 @@ impl NetworkWmiProvider {
                                 if row.dhcp_enabled != Some(true) {
                                     continue;
                                 }
-                                (
-                                    "dhcp",
-                                    row.dhcp_server
-                                        .as_ref()
-                                        .map(std::slice::from_ref)
-                                        .unwrap_or_default(),
-                                )
+                                ("dhcp", row.dhcp_server.as_slice())
                             }
                             _ => ("dns", row.dns_servers.as_deref().unwrap_or_default()),
                         };
