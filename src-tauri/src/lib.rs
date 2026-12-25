@@ -293,6 +293,32 @@ mod tests {
     }
 
     #[test]
+    fn dhcp_server_requires_explicit_consent_at_every_level() {
+        let metadata = builtin_registry().unwrap();
+        let category = CategoryId::new("network").unwrap();
+        for level in [
+            CollectionLevel::Basic,
+            CollectionLevel::Standard,
+            CollectionLevel::Full,
+        ] {
+            let denied = requested_items_for_category(&metadata, &category, level, &[])
+                .unwrap();
+            assert!(!denied.iter().any(|id| id.as_str() == "dhcp_server_ipv4"));
+            let allowed = requested_items_for_category(
+                &metadata,
+                &category,
+                level,
+                &["dhcp".into()],
+            )
+            .unwrap();
+            assert!(allowed.iter().any(|id| id.as_str() == "dhcp_server_ipv4"));
+        }
+        assert!(!allowed_network_item("dhcp_server_ipv4", &[]));
+        assert!(allowed_network_item("dhcp_server_ipv4", &["dhcp".into()]));
+        assert!(!allowed_network_item("ipv4_dhcp_server", &["dhcp".into()]));
+    }
+
+    #[test]
     fn sensitive_route_consent_does_not_affect_other_categories() {
         let metadata = builtin_registry().unwrap();
         let category = CategoryId::new("cpu").unwrap();
