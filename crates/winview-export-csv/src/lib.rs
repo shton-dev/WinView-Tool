@@ -107,6 +107,7 @@ pub fn item_name(item_id: &str) -> &str {
         "ipv6_address" => "IPv6アドレス",
         "ipv6_prefix_length" => "IPv6プレフィックス長",
         "ipv6_scope_id" => "IPv6 Scope ID",
+        "ipv6_address_type" => "IPv6アドレス種別",
         "ipv6_dad_state" => "IPv6 DAD状態",
         "ipv6_preferred_lifetime" => "IPv6 Preferred Lifetime",
         "ipv6_valid_lifetime" => "IPv6 Valid Lifetime",
