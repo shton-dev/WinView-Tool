@@ -6,7 +6,7 @@ Windows のシステム情報を収集・確認し、調査結果を CSV 形式�
 
 > **開発状況：初期実装・検証中**
 >
-> Rust Workspace、共通データモデル、PC情報・CPUのCollector/Provider、Tauri調査コマンド、初期画面、CSV保存処理を実装しています。画面から実行できるカテゴリはPC情報とCPUです。NetworkはWMIによるNIC基本情報Providerと画面の初期統合を実装しています。IPv4/IPv6ルートテーブルなどの詳細取得は未完了です。Appli / Printer / Device / WMI / Update / Task / Securityも未実装です。Windows CIでビルド・テストを継続検証しており、未検証の機能を完成済みとは扱いません。
+> PC情報・CPU・Networkを個別または一括で調査し、結果を検索してCSVに保存できます。NetworkはNIC、IPv4 / IPv6、DNS、DHCP、ゲートウェイ、ルート、インターフェース設定、通信統計、プロキシの設定状態を初期実装しています。Windows実機での動作は検証中です。
 
 ## 目次
 
@@ -87,16 +87,22 @@ PCView の操作感を参考に、カテゴリごとに情報を確認できる�
 | Rust Workspace・共通データモデル | 初期実装 |
 | PC情報（OS、メモリ、ドライブ、BIOS、GPU、電源等） | 初期実装・実機検証中 |
 | CPU基本情報（WMI） | 初期実装・実機検証中 |
-| Tauri画面からのPC/CPU調査 | 初期実装 |
+| Tauri画面からの個別・一括調査、結果検索・状態絞り込み | 初期実装 |
 | CSV出力（UTF-8 BOM / CRLF / 数式対策 / ネイティブ保存ダイアログ） | 初期実装・CI検証中 |
 | Network取得項目メタデータ | 初期実装 |
-| Network Collector骨格・詳細設計 | 初期実装 |
-| Network Windows API Provider・画面統合 | 未実装 |
+| Network（WMI・IP Helper・WinHTTP）と画面統合 | 初期実装 |
+| VPN・プロキシ接続先の詳細 | 未実装 |
 | Appli / Printer / Device / WMI / Update / Task / Security | 未実装 |
 
 開発中の実装状況・完成度・検証状況は [開発進捗・実装状況一覧](docs/開発進捗・実装状況一覧.md) を参照してください。
 
 設計書は [docs/architecture](docs/architecture/) と [docs/data](docs/data/) を参照してください。
+
+## 調査と保存の操作
+
+1. 「調査開始」で表示中のカテゴリを、「一括調査」でPC情報・CPU・Networkを順に調べます。
+2. IPアドレスを含める場合は、Networkタブで取得したい種類にチェックを付けてから調査します。Fullでも初期状態では対象外です。チェックを外すとその種類を、別のタブに移ると許可した全種類をメモリ上の結果から削除します。
+3. 検索と状態フィルターで表示を絞り込めます。Networkは分類でも絞り込めます。CSV保存対象を「全タブの全件」（既定）または「表示中の行のみ」から選び、件数を確認して「CSV保存」を押します。IPアドレスを残したい場合はNetworkタブのまま保存してください。
 
 ## 調査カテゴリ
 

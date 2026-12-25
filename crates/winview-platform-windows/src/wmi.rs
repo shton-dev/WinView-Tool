@@ -127,7 +127,7 @@ impl WmiHardwareProvider {
             day_seconds % 60
         )
     }
-    fn parse_dmtf_datetime(value: &str) -> Option<String> {
+    pub(crate) fn parse_dmtf_datetime(value: &str) -> Option<String> {
         let bytes = value.as_bytes();
         if bytes.len() != 25
             || bytes[14] != b'.'

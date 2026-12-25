@@ -1,6 +1,6 @@
 # Network Collector・Windowsネットワーク調査詳細設計
 
-- 状態：WMI Provider・Collector・Tauri画面の初期統合
+- 状態：WMI・IP Helper・WinHTTP・画面・CSVの初期統合
 - 対象カテゴリ：`network`
 - Collector ID：`network_collector`
 - Provider ID：`network_windows`
@@ -20,8 +20,9 @@ SEの一次調査で必要となるローカルPCのネットワーク構成を�
 | 取得項目メタデータ | 実装済み |
 | NetworkCollector | 初期実装 |
 | WMI Provider（NIC基本情報） | 初期実装 |
-| IP Helper API Provider（完全なIP/Route取得） | 未実装 |
-| Proxy / VPN補助Provider | 未実装 |
+| IP Helper（ルート、インターフェース設定、通信統計） | 初期実装 |
+| WinHTTP・ユーザープロキシの設定状態 | 初期実装 |
+| VPN補助Provider | 未実装 |
 | Tauriコマンド統合 | 初期統合済み |
 | 画面タブ・結果表示 | 初期統合済み |
 | Windows実機検証 | 未実施 |
@@ -30,9 +31,18 @@ Collectorは要求項目をProviderへ渡し、返却されたカテゴリID・I
 
 ## 3. 現在の実装範囲
 
-`NetworkWmiProvider` は `Win32_NetworkAdapter` と `Win32_NetworkAdapterConfiguration` を必要列のみ問い合わせ、アダプター名・説明・Index・種別・接続状態・速度・MTU・管理状態・物理/仮想区分・DHCP状態・IPv4サブネットマスク/プレフィックス長・DNSサフィックスを取得する。IPアドレス、MACアドレス、GUID、DNSサーバー、ゲートウェイ、ルート宛先/次ホップは取得しない。
+`NetworkWmiProvider` は次の取得系統を分け、要求項目がある系統のみ実行する。失敗は関連する項目に記録し、ほかの取得処理を続ける。
 
-本実装はWMIが返す範囲の初期取得であり、完全なNIC調査ではない。IPv4/IPv6ルートテーブル、IPv6アドレス、インターフェースメトリック、Proxy、VPN、通信統計は未実装。次工程でIP Helper APIによる取得を追加する。
+| 取得元 | 現在の対象 |
+|---|---|
+| Win32_NetworkAdapter | NIC名・説明、InterfaceIndex、種別、接続・管理状態、速度、仮想判定 |
+| Win32_NetworkAdapterConfiguration | MTU、IPv4/IPv6、マスク・プレフィックス、DNS、ゲートウェイ、DHCP有効状態・IPv4サーバー・リース取得日時と期限 |
+| GetIpForwardTable2 | IPv4/IPv6ルート表 |
+| GetIpInterfaceTable | ファミリー別のメトリック、IP転送、Weak Host送受信、ルーター探索 |
+| GetIfTable2 | インターフェース別の送受信バイト、ユニキャスト、総パケット、エラー、破棄の累積値 |
+| WinHttpGetDefaultProxyConfiguration / WinHttpGetIEProxyConfigForCurrentUser | WinHTTPと現在のユーザーの手動プロキシ設定の有無、ユーザーの自動検出 |
+
+設定のWQLは要求項目に対応する固定列とIndexから組み立てる。結果も選択列だけを読み取る。IPアドレス・ゲートウェイはファミリーで分類し、DNSは配列順を保持する。リース日時はWMIのDMTF形式を検証してUTCに変換する。通信統計は差分や速度に変換せず、総パケット数はユニキャストと非ユニキャストの和とする。WinHTTPが返す文字列バッファは解放し、接続先やPAC URLを結果に残さない。
 
 ## 4. Provider構成
 
@@ -128,12 +138,11 @@ RAS APIで取得可能なVPNプロファイル・接続状態を調査する。V
 
 複数インスタンスの識別子は次の形式を基本とする。
 
-- NIC：`ifindex:<Index>`。Indexが得られない場合はLUID由来の安定識別子
-- IPv4/IPv6アドレス：NIC識別子 + アドレスファミリー + アドレス識別子
-- Route：ファミリー + 宛先プレフィックス + 次ホップ + インターフェース識別子
-- DNS：NIC識別子 + 順序番号
-- Proxy：設定スコープ（winhttp / user）
-- VPN：プロファイル識別子
+- NIC・設定はWMIのIndexを用いた `adapter_{index}` とする。別項目の `network_adapter_index` がIP Helperとの対応に使うInterfaceIndexを示す。
+- アドレス・マスクは `adapter_{index}_ip_{n}`、DNSは `adapter_{index}_dns_{n}`、ゲートウェイは `adapter_{index}_gateway_{n}` とする。nはWMIの配列位置を1から数える。
+- ルートは `route_{family}_if{interface_index}_{ordinal}` とする。ordinalは同一ファミリー・同一インターフェース内の0始まりの連番で、調査間の同一性を保証しない。
+- 統計とメトリックは `interface_{interface_index}` とし、ファミリー共通の項目IDを使う転送設定などでは末尾に `_ipv4` または `_ipv6` を付ける。
+- プロキシ設定状態はスコープごとに別の単一項目とする。
 
 MAC・GUIDなどの機微情報をInstanceIdへ直接埋め込まない。値が機微情報に該当する場合はメタデータのSensitivity制御を必ず通す。
 
@@ -141,9 +150,9 @@ MAC・GUIDなどの機微情報をInstanceIdへ直接埋め込まない。値が
 
 現在の共通方針に従い、Sensitive / Personal / Secret項目はBasic・Standard・Fullのいずれでも自動取得しない。Fullは深い調査を意味するが、機微情報の自動取得を許可するものではない。
 
-現行メタデータではIPアドレス、MACアドレス、NIC GUID、ルート宛先・次ホップ、DNSサーバー、ゲートウェイ、Proxy接続先などの一部をSensitiveとして扱う。このため、メタデータの除外ルールが維持される間は、これらの実値は既定の調査結果・CSVに含めない。ルート宛先・次ホップはNetwork画面の個別チェックボックスで明示許可した場合のみ取得する。Basic / Standard / Fullの調査レベルとは独立した許可であり、チェック状態はアプリ終了後に保持しない。CSVには実際に取得した値だけを出力する。MAC・GUID・DNSサーバー・ゲートウェイなど他の機微情報は、この許可では取得しない。
+Networkの許可グループはPCのIPv4・IPv6、DNSサーバー、ゲートウェイ、DHCPサーバーIPv4、ルート宛先・次ホップの5種類。調査レベルとは独立した明示許可とし、Rust側が取得時と保存時に同じ許可リストを照合する。MAC・GUID・プロキシ接続先はどのグループにも含めない。
 
-この制御と項目定義が矛盾しないことをテストで保証する。
+チェック解除で該当グループを、別タブへの移動で全グループを解除し、保持結果から削除する。一括調査の待機中や取得中に解除された結果も残さない。既存のCSVには影響しない。
 
 ## 7. IPv4 / IPv6ルートテーブル初期実装
 
@@ -203,16 +212,10 @@ IPv4取得に失敗してもIPv6取得を試行し、その逆も同様とする
 
 ## 11. 次の実装順序
 
-1. IPv4/IPv6ルートテーブル取得の実機検証
-2. IPv4/IPv6アドレス・DNS・DHCP取得
-3. インターフェースメトリック・統計取得
-4. インターフェースメトリック・統計取得
-5. WinHTTP / ユーザーProxy取得
-6. VPN / 仮想NICの状態取得
-7. Tauriコマンド統合
-8. Networkタブ・表示ラベル追加
-9. CSV全カテゴリ統合テスト
-10. Windows 10 / 11 / Serverで実機検証
+1. 複数NIC・複数アドレス・DHCPと固定IP混在時の取得結果、同意解除とCSVの実機検証
+2. VPN / 仮想NICの状態取得
+3. DNS登録設定・IPv6アドレス属性の拡充
+4. CSV全カテゴリ統合とWindows 10 / 11 / Serverでの検証
 
 ---
 

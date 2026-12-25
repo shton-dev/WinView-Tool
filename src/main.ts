@@ -15,6 +15,17 @@ type CollectedItem = {
   error: CollectionError | null;
 };
 
+const permissionGroups = [
+  { key: "addresses", label: "このPCのIPv4・IPv6", items: ["ipv4_address", "ipv6_address"] },
+  { key: "dns", label: "DNSサーバー", items: ["dns_server_address"] },
+  { key: "gateways", label: "ゲートウェイ", items: ["ipv4_gateway", "ipv6_gateway"] },
+  { key: "dhcp", label: "DHCPサーバー（IPv4）", items: ["dhcp_server_ipv4"] },
+  { key: "routes", label: "ルート宛先・次ホップ", items: ["route_destination", "route_next_hop"] },
+];
+const groupForItem = new Map(permissionGroups.flatMap(group =>
+  group.items.map(id => [id, group.key] as const)
+));
+
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("アプリケーションのルート要素が見つかりません。");
 
@@ -43,13 +54,18 @@ app.innerHTML = `
           <option value="full">Full</option>
         </select>
         <button id="collect-button" class="primary-button" type="button">調査開始</button>
-        <button id="export-button" class="secondary-button" type="button" disabled>CSV保存</button>
+        <button id="collect-all" class="secondary-button" type="button">一括調査</button>
       </div>
     </section>
 
     <section id="network-sensitive-panel" class="network-sensitive-panel" hidden>
-      <label><input id="include-sensitive-routes" type="checkbox"> ルート宛先・次ホップのIPアドレスも取得する</label>
-      <p>IPアドレスは社内ネットワーク構成などの機微情報です。チェックした場合のみ取得し、調査結果とCSVに含めます。チェックを解除するか別のカテゴリに切り替えると、取得済みのルートIPアドレスを破棄します。保存済みCSVは変更しません。</p>
+      <fieldset>
+        <legend>取得してCSVに含めるIPアドレス</legend>
+        <div class="permissions">
+          ${permissionGroups.map(group => `<label><input type="checkbox" autocomplete="off" value="${group.key}">${group.label}</label>`).join("")}
+        </div>
+      </fieldset>
+      <p>調査レベルにかかわらず、選んだ種類だけを次の調査で取得します。チェックを外すと該当する結果を破棄します。別のタブに移るとすべての許可を解除します。保存済みのCSVには影響しません。</p>
     </section>
 
     <section class="status-panel" aria-live="polite">
@@ -63,7 +79,26 @@ app.innerHTML = `
     <section class="results-panel">
       <div class="results-heading">
         <h2>調査結果</h2>
-        <span id="result-count">未調査</span>
+        <span id="result-count" aria-live="polite">未調査</span>
+        <div class="filters">
+          <select id="network-filter" aria-label="ネットワーク項目の分類" hidden>
+            <option value="">全分類</option>
+            <option value="adapter">アダプター</option>
+            <option value="ip">IP・DNS・DHCP</option>
+            <option value="route">ルート</option>
+            <option value="interface">インターフェース</option>
+            <option value="statistics">通信統計</option>
+            <option value="proxy">プロキシ</option>
+          </select>
+          <input id="search" type="search" aria-label="結果を検索" placeholder="項目・値・インスタンスを検索" autocomplete="off" spellcheck="false">
+          <select id="status-filter" aria-label="取得状態">
+            <option value="">すべての状態</option>
+            <option value="success">成功</option>
+            <option value="partial">一部取得</option>
+            <option value="missing">対象なし・該当なし</option>
+            <option value="failed">エラー・利用不可</option>
+          </select>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -74,7 +109,17 @@ app.innerHTML = `
         </table>
       </div>
     </section>
-    <footer>取得は読み取り専用です。設定変更や外部通信は行いません。</footer>
+    <footer>
+      <span>このPCの情報を読み取り専用で調査します。</span>
+      <div class="export-options"><label for="csv-scope">CSV保存対象</label>
+        <select id="csv-scope">
+          <option value="all">全タブの全件</option>
+          <option value="visible">表示中の行のみ</option>
+        </select>
+        <span id="export-scope" aria-live="polite">0 件</span>
+        <button id="export-button" class="secondary-button" type="button" disabled>CSV保存</button>
+      </div>
+    </footer>
   </main>
 `;
 
@@ -88,62 +133,35 @@ const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-category]")
 const levelSelect = document.querySelector<HTMLSelectElement>("#collection-level");
 const exportButton = document.querySelector<HTMLButtonElement>("#export-button");
 const networkSensitivePanel = document.querySelector<HTMLElement>("#network-sensitive-panel");
-const includeSensitiveRoutes = document.querySelector<HTMLInputElement>("#include-sensitive-routes");
+const permissionInputs = [...document.querySelectorAll<HTMLInputElement>(".permissions input")];
+const collectAllButton = document.querySelector<HTMLButtonElement>("#collect-all")!;
+const search = document.querySelector<HTMLInputElement>("#search")!;
+const statusFilter = document.querySelector<HTMLSelectElement>("#status-filter")!;
+const networkFilter = document.querySelector<HTMLSelectElement>("#network-filter")!;
+const csvScope = document.querySelector<HTMLSelectElement>("#csv-scope")!;
+const exportScope = document.querySelector<HTMLElement>("#export-scope")!;
 
 let currentCategory = "pc";
-let currentLevel = "standard";
 let isCollecting = false;
 let isExporting = false;
-let routeConsentRevision = 0;
+const revisions = new Map<string, number>();
 const resultsByCategory = new Map<string, CollectedItem[]>();
 
 const categoryInfo: Record<string, { title: string; description: string }> = {
   pc: { title: "PC情報", description: "Windows、ハードウェア、メモリ、ストレージ、ディスプレイ、電源情報を調査します。" },
   cpu: { title: "CPU", description: "CPUパッケージ、メーカー、コア数、クロック、キャッシュ、仮想化支援情報を調査します。" },
-  network: { title: "Network", description: "ネットワークアダプター、リンク状態、MTU、DHCPなどの基本構成を読み取り専用で調査します。" },
+  network: { title: "Network", description: "IP設定、DNS、DHCP、ルート、通信統計、プロキシ設定の状態を調査します。" },
 };
 
-const labels: Record<string, string> = {
-  os_name: "OS名称", os_edition: "OSエディション", os_version: "OSバージョン",
-  os_build: "OSビルド", os_build_revision: "OSビルド改訂", os_install_date: "インストール日時",
-  os_last_boot: "最終起動日時", os_architecture: "OSアーキテクチャ", computer_name: "コンピューター名",
-  system_processor_count: "論理プロセッサ数", os_uptime: "稼働時間",
-  manufacturer: "システム製造元", model: "システムモデル", system_type: "システム種別",
-  bios_manufacturer: "BIOSメーカー", bios_version: "BIOSバージョン", bios_release_date: "BIOSリリース日時",
-  memory_total: "物理メモリ合計", memory_available: "利用可能メモリ", memory_used: "使用中メモリ",
-  memory_load: "メモリ使用率", drive_letter: "ドライブ", drive_label: "ボリュームラベル",
-  drive_type: "ドライブ種別", drive_filesystem: "ファイルシステム", drive_total: "容量",
-  drive_free: "空き容量", drive_used: "使用容量", drive_usage: "使用率", drive_ready: "利用可能",
-  display_name: "モニター名", display_resolution: "解像度", display_refresh_rate: "リフレッシュレート",
-  display_adapter: "ディスプレイアダプター", gpu_name: "GPU名", gpu_vendor: "GPUメーカー",
-  gpu_driver_version: "GPUドライバー", power_source: "電源状態", battery_present: "バッテリー搭載",
-  battery_status: "バッテリー状態", battery_percent: "バッテリー残量",
-  battery_full_capacity: "満充電容量", battery_design_capacity: "設計容量",
-  system_boot_mode: "起動方式", system_hypervisor: "ハイパーバイザー検出",
-  network_adapter_name: "ネットワークアダプター名", network_adapter_description: "ネットワークアダプター説明",
-  network_adapter_index: "インターフェースIndex", network_adapter_type: "アダプター種別",
-  network_adapter_status: "接続状態", network_adapter_speed: "リンク速度", network_adapter_mtu: "MTU",
-  network_adapter_admin_status: "管理状態", network_adapter_oper_status: "動作状態",
-  network_adapter_virtual: "仮想アダプター", ipv4_prefix_length: "IPv4プレフィックス長",
-  ipv4_subnet_mask: "IPv4サブネットマスク", ipv4_dhcp_enabled: "IPv4 DHCP有効",
-  dhcp_enabled: "DHCP有効", dns_suffix: "DNSサフィックス",
-  route_family: "経路アドレスファミリー", route_destination: "経路宛先", route_prefix_length: "宛先プレフィックス長",
-  route_next_hop: "次ホップ", route_interface_index: "経路インターフェースIndex", route_metric: "ルートメトリック",
-  route_protocol: "ルートプロトコル", route_origin: "ルート由来", route_age: "経路経過時間",
-  route_valid_lifetime: "有効Lifetime", route_preferred_lifetime: "優先Lifetime", route_is_default: "デフォルトルート",
-  cpu_name: "CPU名称", cpu_vendor: "CPUベンダーID", cpu_vendor_name: "CPUメーカー",
-  cpu_architecture: "CPUアーキテクチャ", cpu_socket: "CPUソケット", cpu_package_count: "CPUパッケージ数",
-  cpu_physical_cores: "物理コア数", cpu_logical_processors: "論理プロセッサ数",
-  cpu_max_clock: "最大クロック", cpu_current_clock: "現在クロック",
-  cpu_l2_cache: "L2キャッシュ", cpu_l3_cache: "L3キャッシュ",
-  cpu_virtualization_supported: "仮想化支援", cpu_virtualization_enabled: "Firmware仮想化設定",
-};
+let labels: Record<string, string> = {};
 
 const statusLabels: Record<string, string> = {
   success: "成功", partial: "一部取得", unavailable: "利用不可", access_denied: "アクセス拒否",
   unsupported: "非対応", not_present: "対象なし", not_applicable: "該当なし",
   timed_out: "タイムアウト", cancelled: "キャンセル", error: "エラー",
 };
+
+const numberFormat = new Intl.NumberFormat("ja-JP", { maximumFractionDigits: 2 });
 
 function valueText(item: CollectedItem): string {
   if (!item.value) return "—";
@@ -152,27 +170,64 @@ function valueText(item: CollectedItem): string {
     return typeof value.display === "string" ? value.display : "—";
   }
   if (item.value.type === "boolean") return value === true ? "はい" : value === false ? "いいえ" : "—";
-  if (item.value.type === "bytes" && typeof value === "number") return `${new Intl.NumberFormat("ja-JP").format(value)} byte`;
+  if ((item.value.type === "bytes" || item.item_id.startsWith("network_bytes_")) && typeof value === "number") return `${numberFormat.format(value)} byte`;
   if (item.value.type === "duration_ms" && typeof value === "number") {
     if ((item.item_id === "route_valid_lifetime" || item.item_id === "route_preferred_lifetime") && value === 4_294_967_295_000) return "無期限";
-    return `${new Intl.NumberFormat("ja-JP").format(value)} ms`;
+    return `${numberFormat.format(value)} ms`;
   }
-  if (typeof value === "number") return new Intl.NumberFormat("ja-JP", { maximumFractionDigits: 2 }).format(value);
+  if (typeof value === "number") {
+    const unit = item.item_id === "network_adapter_speed" ? " bps" : "";
+    return numberFormat.format(value) + unit;
+  }
   return String(value);
 }
 
-function renderResults(items: CollectedItem[]): void {
+function matchesStatus(status: string): boolean {
+  const missing = status === "not_present" || status === "not_applicable";
+  switch (statusFilter.value) {
+    case "missing": return missing;
+    case "failed": return !missing && status !== "success" && status !== "partial";
+    case "": return true;
+    default: return status === statusFilter.value;
+  }
+}
+
+function networkGroup(id: string): string {
+  if (id.startsWith("network_adapter_")) return "adapter";
+  if (id.startsWith("network_")) return "statistics";
+  if (id.startsWith("route_")) return "route";
+  if (id.startsWith("interface_")) return "interface";
+  if (id.startsWith("proxy_")) return "proxy";
+  return "ip";
+}
+
+function visibleItems(): CollectedItem[] {
+  const all = resultsByCategory.get(currentCategory) ?? [];
+  const query = search.value.trim().toLowerCase();
+  return all.filter(item =>
+    matchesStatus(item.status) &&
+    (!networkFilter.value || networkGroup(item.item_id) === networkFilter.value) &&
+    (!query || [item.item_id, labels[item.item_id], item.instance_id, valueText(item), item.source]
+      .some(field => field?.toLowerCase().includes(query))));
+}
+
+function renderResults(): void {
   if (!body || !count) return;
+  const stored = resultsByCategory.get(currentCategory);
+  const all = stored ?? [];
+  const items = visibleItems();
+  updateExportButton();
   body.replaceChildren();
   const ok = items.filter(item => item.status === "success").length;
   const partial = items.filter(item => item.status === "partial").length;
-  count.textContent = `${items.length} 項目 / 成功 ${ok} / 一部取得 ${partial}`;
+  count.textContent = stored ? `${items.length} / ${all.length} 件表示　成功 ${ok}　一部取得 ${partial}` : "未調査";
   if (items.length === 0) {
     const row = body.insertRow();
     const cell = row.insertCell();
     cell.colSpan = 5;
     cell.className = "empty";
-    cell.textContent = "取得結果がありません。";
+    cell.textContent = !stored ? "「調査開始」でこのカテゴリを、「一括調査」で全カテゴリを調査します。"
+      : all.length ? "条件に一致する結果がありません。" : "取得結果がありません。";
     return;
   }
 
@@ -189,22 +244,28 @@ function renderResults(items: CollectedItem[]): void {
   }
 }
 
-function withoutSensitiveRoutes(items: CollectedItem[]): CollectedItem[] {
-  return items.filter(item => item.item_id !== "route_destination" && item.item_id !== "route_next_hop");
+function grantedPermissions(): Map<string, number> {
+  return new Map(permissionInputs.filter(input => input.checked)
+    .map(input => [input.value, revisions.get(input.value) ?? 0]));
 }
 
-function revokeRouteConsent(): void {
-  routeConsentRevision += 1;
-  if (includeSensitiveRoutes) includeSensitiveRoutes.checked = false;
+function revokePermission(input: HTMLInputElement): void {
+  input.checked = false;
+  const key = input.value;
+  revisions.set(key, (revisions.get(key) ?? 0) + 1);
   const stored = resultsByCategory.get("network");
-  if (stored) resultsByCategory.set("network", withoutSensitiveRoutes(stored));
-  if (currentCategory === "network") renderResults(resultsByCategory.get("network") ?? []);
-  updateExportButton();
+  if (stored) resultsByCategory.set("network", stored.filter(item => groupForItem.get(item.item_id) !== key));
+  search.value = "";
 }
 
 function setCategory(category: string): void {
   if (isExporting || !Object.hasOwn(categoryInfo, category)) return;
-  if (category !== "network" && currentCategory === "network") revokeRouteConsent();
+  if (category === currentCategory) return;
+  if (currentCategory === "network") permissionInputs.forEach(revokePermission);
+  search.value = "";
+  statusFilter.value = "";
+  networkFilter.value = "";
+  networkFilter.hidden = category !== "network";
   currentCategory = category;
   const info = categoryInfo[category];
   if (title) title.textContent = info.title;
@@ -215,61 +276,75 @@ function setCategory(category: string): void {
     tab.setAttribute("aria-selected", String(selected));
   }
   if (networkSensitivePanel) networkSensitivePanel.hidden = category !== "network";
-  renderResults(resultsByCategory.get(category) ?? []);
-  updateExportButton();
+  renderResults();
 }
 
-async function collect(): Promise<void> {
+async function collect(categories: string[]): Promise<void> {
   if (!button || !status || isCollecting || isExporting) return;
   isCollecting = true;
+  const level = levelSelect?.value ?? "standard";
+  const initial = grantedPermissions();
+  const failures: string[] = [];
+  let total = 0;
+  let incomplete = 0;
   updateExportButton();
-  button.textContent = "調査中...";
-  status.textContent = "情報を取得しています...";
   status.dataset.state = "working";
-  const requestedCategory = currentCategory;
-  currentLevel = levelSelect?.value ?? "standard";
-  const requestedLevel = currentLevel;
-  const consentRevision = routeConsentRevision;
-  const routeConsent = requestedCategory === "network" && includeSensitiveRoutes?.checked === true;
   try {
-    const items = await invoke<CollectedItem[]>("collect_category", {
-      categoryId: requestedCategory,
-      collectionLevel: requestedLevel,
-      includeSensitiveRoutes: routeConsent,
-    });
-    const retained = requestedCategory === "network" && (!routeConsent || consentRevision !== routeConsentRevision)
-      ? withoutSensitiveRoutes(items) : items;
-    resultsByCategory.set(requestedCategory, retained);
-    if (currentCategory === requestedCategory) renderResults(retained);
-    updateExportButton();
-    const failed = retained.filter(item => item.status !== "success").length;
-    status.textContent = `${categoryInfo[requestedCategory].title} 調査完了: ${retained.length} 件（未取得・一部取得 ${failed} 件）`;
-    status.dataset.state = failed === 0 && retained.length > 0 ? "success" : "working";
-  } catch (error) {
-    status.textContent = `調査に失敗しました: ${String(error)}`;
-    status.dataset.state = "error";
+    for (const [index, category] of categories.entries()) {
+      const title = categoryInfo[category].title;
+      status.textContent = `${index + 1} / ${categories.length}　${title} を調査中…`;
+      // 待機中や実行中に解除して再許可した情報は、次回の調査まで使わない。
+      const permissions = category === "network"
+        ? [...grantedPermissions()].filter(([key, revision]) => initial.get(key) === revision)
+        : [];
+      try {
+        const items = await invoke<CollectedItem[]>("collect_category", {
+          categoryId: category,
+          collectionLevel: level,
+          networkPermissions: permissions.map(([key]) => key),
+        });
+        const current = grantedPermissions();
+        const retained = items.filter(item => {
+          const key = groupForItem.get(item.item_id);
+          return !key || permissions.some(([group, revision]) => group === key && current.get(key) === revision);
+        });
+        resultsByCategory.set(category, retained);
+        total += retained.length;
+        incomplete += retained.filter(item => item.status !== "success" &&
+          item.status !== "not_present" && item.status !== "not_applicable").length;
+      } catch (error) {
+        resultsByCategory.delete(category);
+        failures.push(`${title}（${String(error)}）`);
+      }
+      if (currentCategory === category) renderResults();
+    }
+    const scope = categories.length > 1 ? "一括調査" : categoryInfo[categories[0]].title;
+    status.textContent = `${scope} 完了　${total} 件（エラー・一部取得など ${incomplete} 件）` +
+      (failures.length ? `　失敗　${failures.join("、")}` : "");
+    status.dataset.state = failures.length ? "error" : incomplete ? "working" : "success";
   } finally {
     isCollecting = false;
-    button.disabled = false;
-    button.textContent = "調査開始";
     updateExportButton();
   }
 }
 
-
 function updateExportButton(): void {
-  if (button) button.disabled = isCollecting || isExporting;
-  if (includeSensitiveRoutes) includeSensitiveRoutes.disabled = isExporting;
+  const busy = isCollecting || isExporting;
+  if (button) button.disabled = busy;
+  collectAllButton.disabled = busy;
+  if (levelSelect) levelSelect.disabled = busy;
+  for (const input of permissionInputs) input.disabled = isExporting || (isCollecting && !input.checked);
   for (const tab of tabs) tab.disabled = isExporting;
-  if (exportButton) {
-    const hasItems = [...resultsByCategory.values()].some(items => items.length > 0);
-    exportButton.disabled = !hasItems || isExporting || isCollecting;
-  }
+  for (const control of [search, statusFilter, networkFilter, csvScope]) control.disabled = isExporting;
+  const total = csvScope.value === "visible" ? visibleItems().length
+    : [...resultsByCategory.values()].reduce((sum, items) => sum + items.length, 0);
+  if (exportButton) exportButton.disabled = !total || busy;
+  exportScope.textContent = `${total} 件`;
 }
 
 async function exportResults(): Promise<void> {
   if (!exportButton || isExporting || isCollecting) return;
-  const allItems = [...resultsByCategory.values()].flat();
+  const allItems = csvScope.value === "visible" ? visibleItems() : [...resultsByCategory.values()].flat();
   if (allItems.length === 0) return;
 
   isExporting = true;
@@ -280,7 +355,10 @@ async function exportResults(): Promise<void> {
     status.dataset.state = "working";
   }
   try {
-    const savedPath = await invoke<string | null>("export_csv", { items: allItems });
+    const savedPath = await invoke<string | null>("export_csv", {
+      items: allItems,
+      networkPermissions: [...grantedPermissions().keys()],
+    });
     if (status) {
       status.textContent = savedPath ? `CSVを保存しました: ${savedPath}` : "CSV保存をキャンセルしました。";
       status.dataset.state = savedPath ? "success" : "working";
@@ -300,20 +378,35 @@ async function exportResults(): Promise<void> {
 for (const tab of tabs) {
   tab.addEventListener("click", () => setCategory(tab.dataset.category ?? "pc"));
 }
-includeSensitiveRoutes?.addEventListener("change", () => {
-  if (!includeSensitiveRoutes.checked) revokeRouteConsent();
-});
-button?.addEventListener("click", () => void collect());
+for (const input of permissionInputs) {
+  input.checked = false;
+  input.addEventListener("change", () => {
+    if (!input.checked) {
+      revokePermission(input);
+      renderResults();
+    }
+  });
+}
+search.addEventListener("input", renderResults);
+statusFilter.addEventListener("change", renderResults);
+networkFilter.addEventListener("change", renderResults);
+csvScope.addEventListener("change", updateExportButton);
+button?.addEventListener("click", () => void collect([currentCategory]));
+collectAllButton.addEventListener("click", () => void collect(Object.keys(categoryInfo)));
 exportButton?.addEventListener("click", () => void exportResults());
 
 if (status) {
-  void invoke<string>("app_status")
-    .then(message => {
-      status.textContent = message;
-      status.dataset.state = "success";
+  void invoke<Record<string, string>>("item_labels")
+    .then(names => {
+      labels = names;
+      renderResults();
+      if (!status.dataset.state) {
+        status.textContent = "調査を開始できます";
+        status.dataset.state = "success";
+      }
     })
     .catch(() => {
-      status.textContent = "Rustとの接続を確認できませんでした。Tauriアプリとして起動してください。";
+      status.textContent = "項目名を読み込めませんでした。Tauriアプリとして起動してください。";
       status.dataset.state = "error";
     });
 }

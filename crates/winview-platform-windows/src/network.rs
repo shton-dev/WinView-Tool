@@ -1,4 +1,4 @@
-//! NetworkカテゴリのWindows WMI Provider。
+//! NetworkカテゴリのWMI・IP Helper・WinHTTP Provider。
 //! IPアドレス等の機微情報は、UIからの個別許可がある項目だけ取得する。
 use std::time::{SystemTime, UNIX_EPOCH};
 use winview_core::{
@@ -19,13 +19,29 @@ const ITEMS: &[&str] = &[
     "network_adapter_admin_status",
     "network_adapter_oper_status",
     "network_adapter_virtual",
+    "ipv4_address",
     "ipv4_prefix_length",
     "ipv4_subnet_mask",
     "ipv4_dhcp_enabled",
+    "ipv4_gateway",
+    "ipv6_address",
+    "ipv6_prefix_length",
+    "ipv6_gateway",
     "dhcp_enabled",
+    "dhcp_server_ipv4",
+    "dhcp_lease_obtained",
+    "dhcp_lease_expires",
+    "dns_server_address",
     "dns_suffix",
     "interface_metric_ipv4",
     "interface_metric_ipv6",
+    "interface_forwarding",
+    "interface_weak_host_send",
+    "interface_weak_host_receive",
+    "interface_router_discovery",
+    "proxy_winhttp_enabled",
+    "proxy_user_enabled",
+    "proxy_auto_detect",
     "route_family",
     "route_destination",
     "route_prefix_length",
@@ -38,6 +54,16 @@ const ITEMS: &[&str] = &[
     "route_valid_lifetime",
     "route_preferred_lifetime",
     "route_is_default",
+    "network_bytes_received",
+    "network_bytes_sent",
+    "network_unicast_received",
+    "network_unicast_sent",
+    "network_packets_received",
+    "network_packets_sent",
+    "network_in_errors",
+    "network_out_errors",
+    "network_in_discards",
+    "network_out_discards",
 ];
 
 #[cfg(target_os = "windows")]
@@ -66,33 +92,25 @@ mod windows_impl {
         #[serde(rename = "NetEnabled")]
         pub net_enabled: Option<bool>,
     }
-    #[derive(Debug, Deserialize)]
-    pub struct ConfigurationRecord {
-        #[serde(rename = "Index")]
-        pub index: Option<u32>,
-        #[serde(rename = "DHCPEnabled")]
-        pub dhcp_enabled: Option<bool>,
-        #[serde(rename = "IPSubnet")]
-        pub ip_subnet: Option<Vec<String>>,
-        #[serde(rename = "MTU")]
-        pub mtu: Option<u32>,
-        #[serde(rename = "DNSDomain")]
-        pub dns_domain: Option<String>,
-    }
     pub fn adapters(con: &WMIConnection) -> Result<Vec<AdapterRecord>, String> {
         con.raw_query::<AdapterRecord>("SELECT Index, InterfaceIndex, Name, Description, AdapterType, NetConnectionStatus, Speed, PhysicalAdapter, NetEnabled FROM Win32_NetworkAdapter").map_err(|e| e.to_string())
     }
-    pub fn configurations(con: &WMIConnection) -> Result<Vec<ConfigurationRecord>, String> {
-        con.raw_query::<ConfigurationRecord>("SELECT Index, DHCPEnabled, IPSubnet, MTU, DNSDomain FROM Win32_NetworkAdapterConfiguration").map_err(|e| e.to_string())
-    }
 }
+
+#[cfg(target_os = "windows")]
+mod configuration;
+#[cfg(target_os = "windows")]
+mod proxy;
+#[cfg(target_os = "windows")]
+mod statistics;
 
 #[derive(Debug, Clone)]
 struct RouteSnapshot {
     family: &'static str,
-    destination: std::net::IpAddr,
+    destination: Option<std::net::IpAddr>,
+    is_default: bool,
     prefix_length: u8,
-    next_hop: std::net::IpAddr,
+    next_hop: Option<std::net::IpAddr>,
     interface_index: u32,
     metric: u32,
     protocol: String,
@@ -137,7 +155,7 @@ mod route_api {
         }
     }
 
-    pub fn collect_routes() -> Result<Vec<RouteSnapshot>, String> {
+    pub fn collect_routes(include_destination: bool, include_next_hop: bool) -> Result<Vec<RouteSnapshot>, String> {
         let mut raw_table: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
         let result = unsafe { GetIpForwardTable2(ADDRESS_FAMILY(0), &mut raw_table) };
         let table = MibTable(raw_table);
@@ -160,9 +178,11 @@ mod route_api {
             let row = unsafe { first.add(index).read_unaligned() };
             let destination = unsafe { sockaddr_to_ip(&row.DestinationPrefix.Prefix) }
                 .ok_or_else(|| format!("ルート宛先のアドレスファミリーが不正です: {}", index))?;
-            let next_hop = unsafe { sockaddr_to_ip(&row.NextHop) }.ok_or_else(|| {
-                format!("ルート次ホップのアドレスファミリーが不正です: {}", index)
-            })?;
+            let next_hop = if include_next_hop {
+                unsafe { sockaddr_to_ip(&row.NextHop) }
+            } else {
+                None
+            };
             let family = if destination.is_ipv4() {
                 "ipv4"
             } else {
@@ -170,7 +190,9 @@ mod route_api {
             };
             routes.push(RouteSnapshot {
                 family,
-                destination,
+                // 宛先はデフォルト経路の判定に使用し、許可時のみ保持する。
+                is_default: super::is_default_route(destination, row.DestinationPrefix.PrefixLength),
+                destination: include_destination.then_some(destination),
                 prefix_length: row.DestinationPrefix.PrefixLength,
                 next_hop,
                 interface_index: row.InterfaceIndex,
@@ -197,7 +219,7 @@ fn interface_metric_item(family: u16) -> Option<&'static str> {
 
 #[cfg(target_os = "windows")]
 mod interface_api {
-    use super::interface_metric_item;
+    use super::{TypedValue, interface_metric_item};
     use std::ptr;
     use windows::Win32::{
         Foundation::{ERROR_NOT_FOUND, ERROR_SUCCESS},
@@ -219,7 +241,34 @@ mod interface_api {
         }
     }
 
-    pub fn collect_metrics() -> Result<Vec<(&'static str, u32, u32)>, String> {
+    pub fn value(row: &MIB_IPINTERFACE_ROW, id: &str) -> Option<(String, TypedValue)> {
+        let metric_id = interface_metric_item(row.Family.0)?;
+        let index = row.InterfaceIndex;
+        if id == metric_id {
+            return Some((
+                format!("interface_{index}"),
+                TypedValue::UInt64(u64::from(row.Metric)),
+            ));
+        }
+        let value = match id {
+            "interface_forwarding" => TypedValue::Boolean(row.ForwardingEnabled),
+            "interface_weak_host_send" => TypedValue::Boolean(row.WeakHostSend),
+            "interface_weak_host_receive" => TypedValue::Boolean(row.WeakHostReceive),
+            "interface_router_discovery" => {
+                TypedValue::String(match row.RouterDiscoveryBehavior.0 {
+                    0 => "disabled".into(),
+                    1 => "enabled".into(),
+                    2 => "dhcp".into(),
+                    other => format!("unknown ({other})"),
+                })
+            }
+            _ => return None,
+        };
+        let family = if row.Family.0 == 2 { "ipv4" } else { "ipv6" };
+        Some((format!("interface_{index}_{family}"), value))
+    }
+
+    pub fn collect_interfaces() -> Result<Vec<MIB_IPINTERFACE_ROW>, String> {
         let mut raw = ptr::null_mut();
         let result = unsafe { GetIpInterfaceTable(AF_UNSPEC, &mut raw) };
         let table = MibTable(raw);
@@ -235,21 +284,14 @@ mod interface_api {
 
         let count = unsafe { (*table.0).NumEntries as usize };
         let first = unsafe { ptr::addr_of!((*table.0).Table).cast::<MIB_IPINTERFACE_ROW>() };
-        let mut metrics = Vec::with_capacity(count);
-        for index in 0..count {
-            // API所有の可変長テーブル。MibTableが解放するまで読み取れる。
-            let row = unsafe { first.add(index).read_unaligned() };
-            if let Some(item) = interface_metric_item(row.Family.0) {
-                metrics.push((item, row.InterfaceIndex, row.Metric));
-            }
-        }
-        Ok(metrics)
+        // API所有の可変長テーブル。解放前に行をコピーする。
+        Ok(unsafe { std::slice::from_raw_parts(first, count) }.to_vec())
     }
 }
 
 #[cfg(any(target_os = "windows", test))]
 fn is_adapter_item(id: &str) -> bool {
-    !id.starts_with("route_") && !id.starts_with("interface_metric_")
+    id.starts_with("network_adapter_") && id != "network_adapter_mtu"
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -345,106 +387,30 @@ impl NetworkWmiProvider {
     }
 
     #[cfg(target_os = "windows")]
-    fn collect_windows(
-        &self,
-        request: &ProviderRequest,
-    ) -> Result<ProviderResponse, ProviderError> {
-        let at = Self::now();
-        let provider = self.id();
-        let mut items = Vec::new();
-        let adapter_requested = request
-            .item_ids
-            .iter()
-            .any(|item| is_adapter_item(item.as_str()));
-        let (adapters, configs, adapter_error, config_error) = if adapter_requested {
-            match wmi::WMIConnection::new() {
-                Ok(connection) => {
-                    let (adapters, adapter_error) = match windows_impl::adapters(&connection) {
-                        Ok(rows) => (rows, None),
-                        Err(error) => (Vec::new(), Some(error)),
-                    };
-                    let (configs, config_error) = match windows_impl::configurations(&connection) {
-                        Ok(rows) => (rows, None),
-                        Err(error) => (Vec::new(), Some(error)),
-                    };
-                    (adapters, configs, adapter_error, config_error)
-                }
-                Err(error) => (
-                    Vec::new(),
-                    Vec::new(),
-                    Some(error.to_string()),
-                    Some(error.to_string()),
-                ),
-            }
-        } else {
-            (Vec::new(), Vec::new(), None, None)
-        };
-        let config_by_index: std::collections::BTreeMap<u32, _> = configs
-            .into_iter()
-            .filter_map(|row| row.index.map(|i| (i, row)))
-            .collect();
-        for requested in request
-            .item_ids
-            .iter()
-            .filter(|item| is_adapter_item(item.as_str()))
-        {
-            let id = requested.as_str();
-            if id == "dns_suffix" {
-                if config_by_index.is_empty() {
-                    items.push(Self::make_item(
-                        id,
-                        None,
-                        None,
-                        config_error.as_deref(),
-                        &provider,
-                        &at,
-                    ));
-                }
-                for (index, config) in &config_by_index {
-                    let value = config
-                        .dns_domain
-                        .clone()
-                        .filter(|v| !v.is_empty())
-                        .map(TypedValue::String);
-                    items.push(Self::make_item(
-                        id,
-                        Some(InstanceId::new(format!("adapter_{index}")).unwrap()),
-                        value,
-                        None,
-                        &provider,
-                        &at,
-                    ));
-                }
-                continue;
-            }
+    fn append_adapters(
+        items: &mut Vec<CollectedItem>,
+        ids: &[&str],
+        result: Result<Vec<windows_impl::AdapterRecord>, String>,
+        provider: &ProviderId,
+        at: &str,
+    ) {
+        let adapters = result.as_deref().unwrap_or_default();
+        for &id in ids {
             if !adapters.iter().any(|adapter| adapter.index.is_some()) {
                 items.push(Self::make_item(
                     id,
                     None,
                     None,
-                    adapter_error.as_deref(),
-                    &provider,
-                    &at,
+                    result.as_ref().err().map(String::as_str),
+                    provider,
+                    at,
                 ));
                 continue;
             }
-            let detail = if matches!(
-                id,
-                "network_adapter_mtu"
-                    | "ipv4_dhcp_enabled"
-                    | "dhcp_enabled"
-                    | "ipv4_subnet_mask"
-                    | "ipv4_prefix_length"
-            ) {
-                config_error.as_deref()
-            } else {
-                None
-            };
-            for adapter in &adapters {
+            for adapter in adapters {
                 let Some(index) = adapter.index else {
                     continue;
                 };
-                let config = config_by_index.get(&index);
                 let value = match id {
                     "network_adapter_name" => adapter.name.clone().map(TypedValue::String),
                     "network_adapter_description" => {
@@ -458,65 +424,88 @@ impl NetworkWmiProvider {
                         .net_connection_status
                         .map(|v| TypedValue::String(Self::status_code(v).into())),
                     "network_adapter_speed" => adapter.speed.map(TypedValue::UInt64),
-                    "network_adapter_mtu" => config
-                        .and_then(|v| v.mtu)
-                        .map(|v| TypedValue::UInt64(u64::from(v))),
                     "network_adapter_admin_status" => adapter
                         .net_enabled
                         .map(|v| TypedValue::String(if v { "enabled" } else { "disabled" }.into())),
                     "network_adapter_virtual" => {
                         adapter.physical_adapter.map(|v| TypedValue::Boolean(!v))
                     }
-                    "ipv4_dhcp_enabled" | "dhcp_enabled" => {
-                        config.and_then(|v| v.dhcp_enabled).map(TypedValue::Boolean)
-                    }
-                    "ipv4_subnet_mask" => config
-                        .and_then(|v| v.ip_subnet.as_ref())
-                        .and_then(|m| m.iter().find(|s| s.parse::<std::net::Ipv4Addr>().is_ok()))
-                        .cloned()
-                        .map(TypedValue::IpAddress),
-                    "ipv4_prefix_length" => config
-                        .and_then(|v| v.ip_subnet.as_ref())
-                        .and_then(|m| m.iter().find_map(|s| Self::ipv4_mask_prefix(s)))
-                        .map(TypedValue::UInt64),
-                    _ => return Err(ProviderError::Unsupported),
+                    _ => unreachable!("adapter fields are selected by is_adapter_item"),
                 };
                 items.push(Self::make_item(
                     id,
                     Some(InstanceId::new(format!("adapter_{index}")).unwrap()),
                     value,
-                    detail,
-                    &provider,
-                    &at,
+                    None,
+                    provider,
+                    at,
                 ));
             }
         }
+    }
 
-        let metric_requested = request
+    #[cfg(target_os = "windows")]
+    fn collect_windows(
+        &self,
+        request: &ProviderRequest,
+    ) -> Result<ProviderResponse, ProviderError> {
+        let at = Self::now();
+        let provider = self.id();
+        let mut items = Vec::new();
+        let adapter_ids: Vec<_> = request
             .item_ids
             .iter()
-            .any(|item| item.as_str().starts_with("interface_metric_"));
-        if metric_requested {
-            let (metrics, metric_error) = match interface_api::collect_metrics() {
+            .map(ItemId::as_str)
+            .filter(|id| is_adapter_item(id))
+            .collect();
+        let config_ids: Vec<_> = request
+            .item_ids
+            .iter()
+            .map(ItemId::as_str)
+            .filter(|id| configuration::column(id).is_some())
+            .collect();
+        if !adapter_ids.is_empty() || !config_ids.is_empty() {
+            let connection = wmi::WMIConnection::new().map_err(|e| e.to_string());
+            if !adapter_ids.is_empty() {
+                let adapters = connection
+                    .as_ref()
+                    .map_err(Clone::clone)
+                    .and_then(windows_impl::adapters);
+                Self::append_adapters(&mut items, &adapter_ids, adapters, &provider, &at);
+            }
+            if !config_ids.is_empty() {
+                configuration::collect(&mut items, &config_ids, connection, &provider, &at);
+            }
+        }
+        statistics::collect(&mut items, request, &provider, &at);
+
+        proxy::collect(&mut items, request, &provider, &at);
+
+        let interface_requested = request
+            .item_ids
+            .iter()
+            .any(|item| item.as_str().starts_with("interface_"));
+        if interface_requested {
+            let (interfaces, interface_error) = match interface_api::collect_interfaces() {
                 Ok(rows) => (rows, None),
                 Err(error) => (Vec::new(), Some(error)),
             };
             for requested in request
                 .item_ids
                 .iter()
-                .filter(|item| item.as_str().starts_with("interface_metric_"))
+                .filter(|item| item.as_str().starts_with("interface_"))
             {
                 let id = requested.as_str();
                 let mut found = false;
-                for &(item, index, metric) in &metrics {
-                    if item != id {
+                for row in &interfaces {
+                    let Some((instance, value)) = interface_api::value(row, id) else {
                         continue;
-                    }
+                    };
                     found = true;
                     items.push(Self::make_item(
                         id,
-                        Some(InstanceId::new(format!("interface_{index}")).unwrap()),
-                        Some(TypedValue::UInt64(u64::from(metric))),
+                        Some(InstanceId::new(instance).unwrap()),
+                        Some(value),
                         None,
                         &provider,
                         &at,
@@ -524,7 +513,7 @@ impl NetworkWmiProvider {
                 }
                 if !found {
                     let mut item =
-                        Self::make_item(id, None, None, metric_error.as_deref(), &provider, &at);
+                        Self::make_item(id, None, None, interface_error.as_deref(), &provider, &at);
                     if let Some(error) = item.error.as_mut() {
                         error.code = "NETWORK_INTERFACE_QUERY_FAILED".into();
                         error.domain = ErrorDomain::Win32;
@@ -540,7 +529,8 @@ impl NetworkWmiProvider {
             .iter()
             .any(|item| item.as_str().starts_with("route_"));
         if route_requested {
-            let (routes, route_error) = match route_api::collect_routes() {
+            let requested = |id: &str| request.item_ids.iter().any(|item| item.as_str() == id);
+            let (routes, route_error) = match route_api::collect_routes(requested("route_destination"), requested("route_next_hop")) {
                 Ok(rows) => (rows, None),
                 Err(error) => (Vec::new(), Some(error)),
             };
@@ -576,7 +566,6 @@ impl NetworkWmiProvider {
                 ))
                 .expect("route instance id is valid");
                 *ordinal += 1;
-                let default_route = is_default_route(route.destination, route.prefix_length);
                 for requested in request
                     .item_ids
                     .iter()
@@ -586,12 +575,12 @@ impl NetworkWmiProvider {
                     let value = match id {
                         "route_family" => Some(TypedValue::String(route.family.into())),
                         "route_destination" => {
-                            Some(TypedValue::IpAddress(route.destination.to_string()))
+                            route.destination.map(|ip| TypedValue::IpAddress(ip.to_string()))
                         }
                         "route_prefix_length" => {
                             Some(TypedValue::UInt64(u64::from(route.prefix_length)))
                         }
-                        "route_next_hop" => Some(TypedValue::IpAddress(route.next_hop.to_string())),
+                        "route_next_hop" => route.next_hop.map(|ip| TypedValue::IpAddress(ip.to_string())),
                         "route_interface_index" => {
                             Some(TypedValue::UInt64(u64::from(route.interface_index)))
                         }
@@ -607,7 +596,7 @@ impl NetworkWmiProvider {
                         "route_preferred_lifetime" => Some(TypedValue::DurationMs(
                             u64::from(route.preferred_lifetime_seconds) * 1000,
                         )),
-                        "route_is_default" => Some(TypedValue::Boolean(default_route)),
+                        "route_is_default" => Some(TypedValue::Boolean(route.is_default)),
                         _ => return Err(ProviderError::Unsupported),
                     };
                     items.push(Self::make_item(

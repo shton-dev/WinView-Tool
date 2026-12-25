@@ -3,7 +3,7 @@ use tauri_plugin_dialog::DialogExt;
 use winview_collectors::{cpu::CpuCollector, network::NetworkCollector, pc::PcCollector};
 use winview_core::{
     CategoryId, CollectedItem, CollectionLevel, CollectionSession, Collector, ItemId,
-    MetadataRegistry, ProviderContext, ProviderRegistry, builtin_registry,
+    MetadataRegistry, ProviderContext, ProviderRegistry, Sensitivity, builtin_registry,
 };
 use winview_export_csv::export_csv as build_csv;
 use winview_platform_windows::{
@@ -12,32 +12,52 @@ use winview_platform_windows::{
 };
 
 #[tauri::command]
-fn app_status() -> String {
-    let core = winview_core::core_status();
-    let collectors = winview_collectors::collectors_status();
-    let platform = winview_platform_windows::platform_status();
-    let export = winview_export_csv::export_status();
-    format!("{core} / {collectors} / {platform} / {export}")
+fn item_labels() -> Result<std::collections::BTreeMap<String, String>, String> {
+    let metadata = builtin_registry().map_err(|error| error.to_string())?;
+    Ok(metadata
+        .items()
+        .filter_map(|definition| {
+            let id = definition.id.as_str();
+            let label = winview_export_csv::item_name(id);
+            (label != id).then(|| (id.to_string(), label.to_string()))
+        })
+        .collect())
+}
+
+// 調査とCSV保存で同じ許可リストを使用する。Fullでも自動許可しない。
+fn allowed_network_item(id: &str, permissions: &[String]) -> bool {
+    let group = match id {
+        "ipv4_address" | "ipv6_address" => "addresses",
+        "dns_server_address" => "dns",
+        "ipv4_gateway" | "ipv6_gateway" => "gateways",
+        "dhcp_server_ipv4" => "dhcp",
+        "route_destination" | "route_next_hop" => "routes",
+        _ => return false,
+    };
+    permissions.iter().any(|permission| permission == group)
 }
 
 fn requested_items_for_category(
     metadata: &MetadataRegistry,
     category_id: &CategoryId,
     level: CollectionLevel,
-    include_sensitive_routes: bool,
+    network_permissions: &[String],
 ) -> Result<Vec<ItemId>, String> {
     let mut requested: Vec<ItemId> = metadata
         .items_for_level(level)
         .filter(|definition| definition.category_id == *category_id)
         .map(|definition| definition.id.clone())
         .collect();
-    if category_id.as_str() == "network" && include_sensitive_routes {
-        for id in ["route_destination", "route_next_hop"] {
-            let item_id = ItemId::new(id).map_err(|error| error.to_string())?;
-            if metadata.item(&item_id).is_some() && !requested.contains(&item_id) {
-                requested.push(item_id);
-            }
-        }
+    if category_id.as_str() == "network" {
+        requested.extend(
+            metadata
+                .category_items(category_id)
+                .filter(|item| {
+                    item.sensitivity == Sensitivity::Sensitive
+                        && allowed_network_item(item.id.as_str(), network_permissions)
+                })
+                .map(|item| item.id.clone()),
+        );
     }
     Ok(requested)
 }
@@ -45,7 +65,7 @@ fn requested_items_for_category(
 fn collect_category_blocking(
     category: String,
     level: String,
-    include_sensitive_routes: bool,
+    network_permissions: Vec<String>,
 ) -> Result<Vec<CollectedItem>, String> {
     let category_id = CategoryId::new(category.clone()).map_err(|error| error.to_string())?;
     let collection_level = match level.as_str() {
@@ -59,7 +79,7 @@ fn collect_category_blocking(
         &metadata,
         &category_id,
         collection_level,
-        include_sensitive_routes,
+        &network_permissions,
     )?;
     let mut providers = ProviderRegistry::default();
     providers
@@ -112,10 +132,10 @@ fn collect_category_blocking(
 async fn collect_category(
     category_id: String,
     collection_level: String,
-    include_sensitive_routes: bool,
+    network_permissions: Vec<String>,
 ) -> Result<Vec<CollectedItem>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        collect_category_blocking(category_id, collection_level, include_sensitive_routes)
+        collect_category_blocking(category_id, collection_level, network_permissions)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -125,12 +145,26 @@ async fn collect_category(
 async fn export_csv(
     app: tauri::AppHandle,
     items: Vec<CollectedItem>,
+    network_permissions: Vec<String>,
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if items.is_empty() {
             return Err("CSVに保存する調査結果がありません".to_string());
         }
         let metadata = builtin_registry().map_err(|error| error.to_string())?;
+        for item in &items {
+            let definition = metadata.item(&item.item_id).ok_or("未登録のCSV項目です")?;
+            let allowed = definition.default_export
+                || (definition.category_id.as_str() == "network"
+                    && definition.sensitivity == Sensitivity::Sensitive
+                    && allowed_network_item(item.item_id.as_str(), &network_permissions));
+            if !allowed {
+                return Err(format!(
+                    "CSV出力が許可されていない項目です: {}",
+                    item.item_id
+                ));
+            }
+        }
         let bytes = build_csv(&items, &metadata)?;
 
         let selected = app
@@ -175,7 +209,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            app_status,
+            item_labels,
             collect_category,
             export_csv
         ])
@@ -192,8 +226,7 @@ mod tests {
         let metadata = builtin_registry().unwrap();
         let category = CategoryId::new("network").unwrap();
         let denied =
-            requested_items_for_category(&metadata, &category, CollectionLevel::Full, false)
-                .unwrap();
+            requested_items_for_category(&metadata, &category, CollectionLevel::Full, &[]).unwrap();
         assert!(
             !denied
                 .iter()
@@ -201,9 +234,13 @@ mod tests {
         );
         assert!(!denied.iter().any(|id| id.as_str() == "network_adapter_mac"));
 
-        let allowed =
-            requested_items_for_category(&metadata, &category, CollectionLevel::Full, true)
-                .unwrap();
+        let allowed = requested_items_for_category(
+            &metadata,
+            &category,
+            CollectionLevel::Full,
+            &["routes".into()],
+        )
+        .unwrap();
         assert!(allowed.iter().any(|id| id.as_str() == "route_destination"));
         assert!(allowed.iter().any(|id| id.as_str() == "route_next_hop"));
         assert!(
@@ -260,11 +297,14 @@ mod tests {
         let metadata = builtin_registry().unwrap();
         let category = CategoryId::new("cpu").unwrap();
         let normal =
-            requested_items_for_category(&metadata, &category, CollectionLevel::Full, false)
-                .unwrap();
-        let with_route_consent =
-            requested_items_for_category(&metadata, &category, CollectionLevel::Full, true)
-                .unwrap();
+            requested_items_for_category(&metadata, &category, CollectionLevel::Full, &[]).unwrap();
+        let with_route_consent = requested_items_for_category(
+            &metadata,
+            &category,
+            CollectionLevel::Full,
+            &["routes".into()],
+        )
+        .unwrap();
         assert_eq!(normal, with_route_consent);
     }
 }
