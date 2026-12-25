@@ -1,4 +1,4 @@
-//! プロキシの設定状態のみを読み取る。接続先、除外先、PAC URLは文字列化しない。
+//! プロキシ設定を読み取り専用で取得し、詳細文字列は要求時のみ変換する。
 use super::NetworkWmiProvider;
 use windows::{
     Win32::{
@@ -13,40 +13,71 @@ use windows::{
 };
 use winview_core::{CollectedItem, ErrorDomain, ProviderId, ProviderRequest, TypedValue};
 
-fn release(strings: &[PWSTR]) {
-    for string in strings {
-        if !string.is_null() {
-            // 成功したWinHTTP設定APIが割り当てたバッファを一度だけ解放する。
-            unsafe {
-                let _ = GlobalFree(Some(HGLOBAL(string.0.cast())));
+struct ProxyStrings<const N: usize>([PWSTR; N]);
+
+impl<const N: usize> Drop for ProxyStrings<N> {
+    fn drop(&mut self) {
+        for string in &self.0 {
+            if !string.is_null() {
+                unsafe {
+                    let _ = GlobalFree(Some(HGLOBAL(string.0.cast())));
+                }
             }
         }
     }
 }
 
-fn system_proxy() -> Result<bool, String> {
-    let mut config = WINHTTP_PROXY_INFO::default();
-    unsafe { WinHttpGetDefaultProxyConfiguration(&mut config) }
-        .map_err(|e| format!("WinHttpGetDefaultProxyConfiguration: {}", e.code()))?;
-    release(&[config.lpszProxy, config.lpszProxyBypass]);
-    match config.dwAccessType {
-        WINHTTP_ACCESS_TYPE_NO_PROXY => Ok(false),
-        WINHTTP_ACCESS_TYPE_NAMED_PROXY => Ok(true),
-        other => Err(format!("未対応のWinHTTPアクセス種別: {}", other.0)),
+fn text(pointer: PWSTR) -> Result<Option<TypedValue>, String> {
+    if pointer.is_null() {
+        return Ok(None);
     }
+    let value = unsafe { pointer.to_string() }
+        .map_err(|_| "プロキシ設定の文字列形式が不正です".to_string())?;
+    Ok((!value.is_empty()).then_some(TypedValue::String(value)))
 }
 
-fn user_proxy() -> Result<(bool, bool), String> {
+fn system_proxy(ids: &[&str]) -> Result<Vec<Result<Option<TypedValue>, String>>, String> {
+    let mut config = WINHTTP_PROXY_INFO::default();
+    let status = unsafe { WinHttpGetDefaultProxyConfiguration(&mut config) };
+    let _strings = ProxyStrings([config.lpszProxy, config.lpszProxyBypass]);
+    status.map_err(|e| format!("WinHttpGetDefaultProxyConfiguration: {}", e.code()))?;
+    Ok(ids
+        .iter()
+        .map(|id| match *id {
+            "proxy_winhttp_enabled" => match config.dwAccessType {
+                WINHTTP_ACCESS_TYPE_NO_PROXY => Ok(Some(TypedValue::Boolean(false))),
+                WINHTTP_ACCESS_TYPE_NAMED_PROXY => Ok(Some(TypedValue::Boolean(true))),
+                other => Err(format!("未対応のWinHTTPアクセス種別: {}", other.0)),
+            },
+            "proxy_winhttp_server" => text(config.lpszProxy),
+            "proxy_winhttp_bypass" => text(config.lpszProxyBypass),
+            _ => unreachable!("system proxy item"),
+        })
+        .collect())
+}
+
+fn user_proxy(ids: &[&str]) -> Result<Vec<Result<Option<TypedValue>, String>>, String> {
     let mut config = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG::default();
-    unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut config) }
-        .map_err(|e| format!("WinHttpGetIEProxyConfigForCurrentUser: {}", e.code()))?;
-    let enabled = !config.lpszProxy.is_null() && unsafe { *config.lpszProxy.0 != 0 };
-    release(&[
+    let status = unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut config) };
+    let _strings = ProxyStrings([
         config.lpszProxy,
         config.lpszProxyBypass,
         config.lpszAutoConfigUrl,
     ]);
-    Ok((enabled, config.fAutoDetect.as_bool()))
+    status.map_err(|e| format!("WinHttpGetIEProxyConfigForCurrentUser: {}", e.code()))?;
+    Ok(ids
+        .iter()
+        .map(|id| match *id {
+            "proxy_user_enabled" => Ok(Some(TypedValue::Boolean(
+                !config.lpszProxy.is_null() && unsafe { *config.lpszProxy.0 != 0 },
+            ))),
+            "proxy_auto_detect" => Ok(Some(TypedValue::Boolean(config.fAutoDetect.as_bool()))),
+            "proxy_user_server" => text(config.lpszProxy),
+            "proxy_user_bypass" => text(config.lpszProxyBypass),
+            "proxy_pac_url" => text(config.lpszAutoConfigUrl),
+            _ => unreachable!("user proxy item"),
+        })
+        .collect())
 }
 
 pub(super) fn collect(
@@ -55,35 +86,42 @@ pub(super) fn collect(
     provider: &ProviderId,
     at: &str,
 ) {
-    let mut user = None;
-    for id in request.item_ids.iter().map(|item| item.as_str()) {
-        let result = match id {
-            "proxy_winhttp_enabled" => system_proxy(),
-            "proxy_user_enabled" | "proxy_auto_detect" => user
-                .get_or_insert_with(user_proxy)
-                .clone()
-                .map(|(enabled, auto)| {
-                    if id == "proxy_user_enabled" {
-                        enabled
-                    } else {
-                        auto
-                    }
-                }),
-            _ => continue,
-        };
-        let mut item = NetworkWmiProvider::make_item(
-            id,
-            None,
-            result.as_ref().ok().copied().map(TypedValue::Boolean),
-            result.as_ref().err().map(String::as_str),
-            provider,
-            at,
-        );
-        if let Some(error) = item.error.as_mut() {
-            error.code = "NETWORK_PROXY_QUERY_FAILED".into();
-            error.domain = ErrorDomain::Win32;
-            error.message_key = "collection.proxy_query_failed".into();
+    type ProxyResults = Vec<Result<Option<TypedValue>, String>>;
+    let groups: [(&[&str], fn(&[&str]) -> Result<ProxyResults, String>); 2] = [
+        (
+            &["proxy_winhttp_enabled", "proxy_winhttp_server", "proxy_winhttp_bypass"],
+            system_proxy,
+        ),
+        (
+            &["proxy_user_enabled", "proxy_auto_detect", "proxy_user_server", "proxy_user_bypass", "proxy_pac_url"],
+            user_proxy,
+        ),
+    ];
+    for (supported, query) in groups {
+        let ids: Vec<_> = request
+            .item_ids
+            .iter()
+            .map(|item| item.as_str())
+            .filter(|id| supported.contains(id))
+            .collect();
+        if ids.is_empty() {
+            continue;
         }
-        items.push(item);
+        let results = query(&ids).unwrap_or_else(|error| vec![Err(error); ids.len()]);
+        for (id, result) in ids.into_iter().zip(results) {
+            let (value, error) = match result {
+                Ok(value) => (value, None),
+                Err(error) => (None, Some(error)),
+            };
+            let mut item = NetworkWmiProvider::make_item(
+                id, None, value, error.as_deref(), provider, at,
+            );
+            if let Some(error) = item.error.as_mut() {
+                error.code = "NETWORK_PROXY_QUERY_FAILED".into();
+                error.domain = ErrorDomain::Win32;
+                error.message_key = "collection.proxy_query_failed".into();
+            }
+            items.push(item);
+        }
     }
 }
