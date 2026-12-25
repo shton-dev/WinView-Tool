@@ -196,3 +196,48 @@ fn array_value(id: &str, text: &str) -> Result<Option<(&'static str, TypedValue)
     };
     Ok(Some((kind, value)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_numeric_ipv6_scope() {
+        assert_eq!(
+            parse_address("fe80::1%12").map(|(_, text)| text),
+            Some("fe80::1%12".into())
+        );
+        assert!(parse_address("fe80::1%invalid").is_none());
+        assert!(parse_address("192.0.2.1%12").is_none());
+    }
+
+    #[test]
+    fn ipv6_address_and_prefix_keep_original_array_position() {
+        let addresses = Variant::Array(vec![
+            Variant::String("192.0.2.1".into()),
+            Variant::String("2001:db8::1".into()),
+        ]);
+        let prefixes = Variant::Array(vec![
+            Variant::String("255.255.255.0".into()),
+            Variant::String("64".into()),
+        ]);
+        let mut address_ids = Vec::new();
+        let mut prefix_ids = Vec::new();
+        values("ipv6_address", &addresses, |id, _| {
+            address_ids.push(id.to_owned());
+        })
+        .unwrap();
+        values("ipv6_prefix_length", &prefixes, |id, _| {
+            prefix_ids.push(id.to_owned());
+        })
+        .unwrap();
+        assert_eq!(address_ids, vec!["_ip_2".to_string()]);
+        assert_eq!(address_ids, prefix_ids);
+    }
+
+    #[test]
+    fn rejects_out_of_range_ipv6_prefix() {
+        assert!(array_value("ipv6_prefix_length", "129").is_err());
+        assert!(array_value("ipv6_prefix_length", "128").is_ok());
+    }
+}
