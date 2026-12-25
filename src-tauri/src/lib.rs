@@ -29,7 +29,7 @@ fn allowed_network_item(id: &str, permissions: &[String]) -> bool {
     let group = match id {
         "ipv4_address" | "ipv6_address" => "addresses",
         "dns_server_address" => "dns",
-        "ipv4_gateway" | "ipv6_gateway" => "gateways",
+        "ipv4_gateway" | "ipv6_gateway" | "gateway_address" => "gateways",
         "dhcp_server_ipv4" => "dhcp",
         "route_destination" | "route_next_hop" => "routes",
         _ => return false,
