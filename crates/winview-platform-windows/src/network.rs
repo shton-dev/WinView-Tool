@@ -55,6 +55,7 @@ const ITEMS: &[&str] = &[
     "route_prefix_length",
     "route_next_hop",
     "route_interface_index",
+    "route_interface_luid",
     "route_metric",
     "route_protocol",
     "route_origin",
@@ -120,6 +121,7 @@ struct RouteSnapshot {
     prefix_length: u8,
     next_hop: Option<std::net::IpAddr>,
     interface_index: u32,
+    interface_luid: u64,
     metric: u32,
     protocol: String,
     origin: String,
@@ -210,6 +212,7 @@ mod route_api {
                 prefix_length: row.DestinationPrefix.PrefixLength,
                 next_hop,
                 interface_index: row.InterfaceIndex,
+                interface_luid: unsafe { row.InterfaceLuid.Value },
                 metric: row.Metric,
                 protocol: format!("{:?}", row.Protocol),
                 origin: format!("{:?}", row.Origin),
@@ -808,6 +811,9 @@ impl NetworkWmiProvider {
                             .map(|ip| TypedValue::IpAddress(ip.to_string())),
                         "route_interface_index" => {
                             Some(TypedValue::UInt64(u64::from(route.interface_index)))
+                        }
+                        "route_interface_luid" => {
+                            Some(TypedValue::String(format!("{:016X}", route.interface_luid)))
                         }
                         "route_metric" => Some(TypedValue::UInt64(u64::from(route.metric))),
                         "route_protocol" => Some(TypedValue::String(route.protocol.clone())),
