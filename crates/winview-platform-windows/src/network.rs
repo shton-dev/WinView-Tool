@@ -33,6 +33,7 @@ const ITEMS: &[&str] = &[
     "dhcp_lease_expires",
     "dns_server_address",
     "dns_suffix",
+    "dns_registration_enabled",
     "interface_metric_ipv4",
     "interface_metric_ipv6",
     "interface_forwarding",
