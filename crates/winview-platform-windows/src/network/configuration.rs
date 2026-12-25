@@ -17,6 +17,7 @@ pub(super) fn column(id: &str) -> Option<&'static str> {
         "ipv4_subnet_mask" | "ipv4_prefix_length" | "ipv6_prefix_length" => "IPSubnet",
         "ipv4_gateway" | "ipv6_gateway" => "DefaultIPGateway",
         "dns_suffix" => "DNSDomain",
+        "dns_registration_enabled" => "FullDNSRegistrationEnabled",
         "dns_server_address" => "DNSServerSearchOrder",
         _ => return None,
     })
@@ -114,7 +115,7 @@ fn parse_address(raw: &str) -> Option<(IpAddr, String)> {
 fn values(id: &str, raw: &Variant, mut emit: impl FnMut(&str, TypedValue)) -> Result<(), ()> {
     let value = match (id, raw) {
         ("network_adapter_mtu", Variant::UI4(mtu)) => TypedValue::UInt64(u64::from(*mtu)),
-        ("ipv4_dhcp_enabled" | "dhcp_enabled", Variant::Bool(enabled)) => {
+        ("ipv4_dhcp_enabled" | "dhcp_enabled" | "dns_registration_enabled", Variant::Bool(enabled)) => {
             TypedValue::Boolean(*enabled)
         }
         ("dns_suffix", Variant::String(s)) => {
@@ -200,6 +201,19 @@ fn array_value(id: &str, text: &str) -> Result<Option<(&'static str, TypedValue)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dns_registration_preserves_boolean_values() {
+        for enabled in [true, false] {
+            let mut result = Vec::new();
+            values("dns_registration_enabled", &Variant::Bool(enabled), |_, value| {
+                result.push(value);
+            })
+            .unwrap();
+            assert_eq!(result, vec![TypedValue::Boolean(enabled)]);
+        }
+        assert!(values("dns_registration_enabled", &Variant::UI4(1), |_, _| {}).is_err());
+    }
 
     #[test]
     fn preserves_numeric_ipv6_scope() {
