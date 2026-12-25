@@ -113,6 +113,7 @@ pub fn item_name(item_id: &str) -> &str {
         "dhcp_lease_expires" => "リース期限",
         "dns_server_address" => "DNSサーバーアドレス",
         "dns_suffix" => "DNSサフィックス",
+        "dns_registration_enabled" => "DNS登録有効",
         "route_family" => "経路アドレスファミリー",
         "route_destination" => "経路宛先",
         "route_prefix_length" => "宛先プレフィックス長",
