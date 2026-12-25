@@ -53,6 +53,8 @@ const ITEMS: &[&str] = &[
     "proxy_user_enabled",
     "proxy_auto_detect",
     "gateway_family",
+    "gateway_address",
+    "gateway_interface_name",
     "gateway_interface_index",
     "gateway_is_default",
     "gateway_metric",
@@ -288,6 +290,21 @@ mod interface_api {
         };
         let family = if row.Family.0 == 2 { "ipv4" } else { "ipv6" };
         Some((format!("interface_{index}_{family}"), value))
+    }
+
+    pub fn alias(index: u32) -> Option<String> {
+        use windows::Win32::NetworkManagement::IpHelper::{GetIfEntry2, MIB_IF_ROW2};
+
+        let mut row = MIB_IF_ROW2 {
+            InterfaceIndex: index,
+            ..Default::default()
+        };
+        if unsafe { GetIfEntry2(&mut row) } != ERROR_SUCCESS {
+            return None;
+        }
+        let len = row.Alias.iter().position(|&unit| unit == 0)?;
+        let name = String::from_utf16(&row.Alias[..len]).ok()?;
+        (!name.is_empty()).then_some(name)
     }
 
     pub fn collect_interfaces() -> Result<Vec<MIB_IPINTERFACE_ROW>, String> {
@@ -788,7 +805,7 @@ impl NetworkWmiProvider {
             let requested = |id: &str| request.item_ids.iter().any(|item| item.as_str() == id);
             let (routes, route_error) = match route_api::collect_routes(
                 requested("route_destination"),
-                requested("route_next_hop"),
+                requested("route_next_hop") || requested("gateway_address"),
             ) {
                 Ok(rows) => (rows, None),
                 Err(error) => (Vec::new(), Some(error)),
@@ -827,6 +844,7 @@ impl NetworkWmiProvider {
             } else {
                 None
             };
+            let mut gateway_names = std::collections::BTreeMap::new();
             for &id in &gateway_ids {
                 if !routes.iter().any(|route| route.has_gateway) {
                     let mut item =
@@ -852,6 +870,14 @@ impl NetworkWmiProvider {
                     for &id in &gateway_ids {
                         let value = match id {
                             "gateway_family" => Some(TypedValue::String(route.family.into())),
+                            "gateway_address" => route
+                                .next_hop
+                                .map(|ip| TypedValue::IpAddress(ip.to_string())),
+                            "gateway_interface_name" => gateway_names
+                                .entry(route.interface_index)
+                                .or_insert_with(|| interface_api::alias(route.interface_index))
+                                .clone()
+                                .map(TypedValue::String),
                             "gateway_interface_index" => {
                                 Some(TypedValue::UInt64(u64::from(route.interface_index)))
                             }
