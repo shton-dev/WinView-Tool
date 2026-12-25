@@ -89,11 +89,21 @@ pub(super) fn collect(
     type ProxyResults = Vec<Result<Option<TypedValue>, String>>;
     let groups: [(&[&str], fn(&[&str]) -> Result<ProxyResults, String>); 2] = [
         (
-            &["proxy_winhttp_enabled", "proxy_winhttp_server", "proxy_winhttp_bypass"],
+            &[
+                "proxy_winhttp_enabled",
+                "proxy_winhttp_server",
+                "proxy_winhttp_bypass",
+            ],
             system_proxy,
         ),
         (
-            &["proxy_user_enabled", "proxy_auto_detect", "proxy_user_server", "proxy_user_bypass", "proxy_pac_url"],
+            &[
+                "proxy_user_enabled",
+                "proxy_auto_detect",
+                "proxy_user_server",
+                "proxy_user_bypass",
+                "proxy_pac_url",
+            ],
             user_proxy,
         ),
     ];
@@ -113,9 +123,8 @@ pub(super) fn collect(
                 Ok(value) => (value, None),
                 Err(error) => (None, Some(error)),
             };
-            let mut item = NetworkWmiProvider::make_item(
-                id, None, value, error.as_deref(), provider, at,
-            );
+            let mut item =
+                NetworkWmiProvider::make_item(id, None, value, error.as_deref(), provider, at);
             if let Some(error) = item.error.as_mut() {
                 error.code = "NETWORK_PROXY_QUERY_FAILED".into();
                 error.domain = ErrorDomain::Win32;
