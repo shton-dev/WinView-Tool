@@ -301,16 +301,11 @@ mod tests {
             CollectionLevel::Standard,
             CollectionLevel::Full,
         ] {
-            let denied = requested_items_for_category(&metadata, &category, level, &[])
-                .unwrap();
+            let denied = requested_items_for_category(&metadata, &category, level, &[]).unwrap();
             assert!(!denied.iter().any(|id| id.as_str() == "dhcp_server_ipv4"));
-            let allowed = requested_items_for_category(
-                &metadata,
-                &category,
-                level,
-                &["dhcp".into()],
-            )
-            .unwrap();
+            let allowed =
+                requested_items_for_category(&metadata, &category, level, &["dhcp".into()])
+                    .unwrap();
             assert!(allowed.iter().any(|id| id.as_str() == "dhcp_server_ipv4"));
         }
         assert!(!allowed_network_item("dhcp_server_ipv4", &[]));
