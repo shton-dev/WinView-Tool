@@ -28,6 +28,15 @@ const ITEMS: &[&str] = &[
     "dhcp_lease_obtained",
     "dhcp_lease_expires",
     "dns_suffix",
+    "ipv6_prefix_length",
+    "ipv6_scope_id",
+    "ipv6_dad_state",
+    "ipv6_preferred_lifetime",
+    "ipv6_valid_lifetime",
+    "dns_search_list",
+    "dns_registration_enabled",
+    "ipv4_dhcp_server",
+    "dhcp_server_ipv4",
     "ipv4_address",
     "ipv6_address",
     "ipv4_gateway",
@@ -100,19 +109,23 @@ mod windows_impl {
         pub dhcp_lease_obtained: Option<String>,
         #[serde(rename = "DHCPLeaseExpires")]
         pub dhcp_lease_expires: Option<String>,
-        #[serde(rename = "IPSubnet")]
-        pub ip_subnet: Option<Vec<String>>,
         #[serde(rename = "MTU")]
         pub mtu: Option<u32>,
         #[serde(rename = "DNSDomain")]
         pub dns_domain: Option<String>,
+        #[serde(rename = "DNSDomainSuffixSearchOrder")]
+        pub dns_search_order: Option<Vec<String>>,
+        #[serde(rename = "FullDNSRegistrationEnabled")]
+        pub dns_registration_enabled: Option<bool>,
     }
     #[derive(Debug, Deserialize)]
     pub struct AddressRecord {
         #[serde(rename = "Index")]
         pub index: Option<u32>,
-        #[serde(rename = "IPAddress")]
-        pub ip_address: Option<Vec<String>>,
+        #[serde(rename = "DHCPServer")]
+        pub dhcp_server: Option<String>,
+        #[serde(rename = "DHCPEnabled")]
+        pub dhcp_enabled: Option<bool>,
         #[serde(rename = "DefaultIPGateway")]
         pub default_gateway: Option<Vec<String>>,
         #[serde(rename = "DNSServerSearchOrder")]
@@ -120,7 +133,7 @@ mod windows_impl {
     }
 
     pub fn addresses(con: &WMIConnection) -> Result<Vec<AddressRecord>, String> {
-        con.raw_query::<AddressRecord>("SELECT Index, IPAddress, DefaultIPGateway, DNSServerSearchOrder FROM Win32_NetworkAdapterConfiguration")
+        con.raw_query::<AddressRecord>("SELECT Index, DHCPServer, DHCPEnabled, DefaultIPGateway, DNSServerSearchOrder FROM Win32_NetworkAdapterConfiguration")
             .map_err(|_| "ネットワークアドレスのWMI取得に失敗しました".into())
     }
 
@@ -128,7 +141,7 @@ mod windows_impl {
         con.raw_query::<AdapterRecord>("SELECT Index, InterfaceIndex, Name, Description, AdapterType, NetConnectionStatus, Speed, PhysicalAdapter, NetEnabled FROM Win32_NetworkAdapter").map_err(|e| e.to_string())
     }
     pub fn configurations(con: &WMIConnection) -> Result<Vec<ConfigurationRecord>, String> {
-        con.raw_query::<ConfigurationRecord>("SELECT Index, DHCPEnabled, DHCPLeaseObtained, DHCPLeaseExpires, IPSubnet, MTU, DNSDomain FROM Win32_NetworkAdapterConfiguration").map_err(|e| e.to_string())
+        con.raw_query::<ConfigurationRecord>("SELECT Index, DHCPEnabled, DHCPLeaseObtained, DHCPLeaseExpires, MTU, DNSDomain, DNSDomainSuffixSearchOrder, FullDNSRegistrationEnabled FROM Win32_NetworkAdapterConfiguration").map_err(|e| e.to_string())
     }
 }
 
@@ -348,8 +361,8 @@ mod interface_api {
 fn is_address_item(id: &str) -> bool {
     matches!(
         id,
-        "ipv4_address"
-            | "ipv6_address"
+        "ipv4_dhcp_server"
+            | "dhcp_server_ipv4"
             | "ipv4_gateway"
             | "ipv6_gateway"
             | "dns_server_address"
@@ -370,7 +383,9 @@ fn address_values(id: &str, values: &[String]) -> Vec<(usize, TypedValue)> {
                 value.parse::<std::net::IpAddr>().ok()?
             };
             let matches_family = match id {
-                "ipv4_address" | "ipv4_gateway" => address.is_ipv4(),
+                "ipv4_address" | "ipv4_gateway" | "ipv4_dhcp_server" | "dhcp_server_ipv4" => {
+                address.is_ipv4()
+            }
                 "ipv6_address" | "ipv6_gateway" => address.is_ipv6(),
                 "dns_server_address" | "gateway_address" => true,
                 _ => false,
@@ -378,6 +393,178 @@ fn address_values(id: &str, values: &[String]) -> Vec<(usize, TypedValue)> {
             matches_family.then(|| (index, TypedValue::IpAddress(address.to_string())))
         })
         .collect()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn is_unicast_item(id: &str) -> bool {
+    matches!(
+        id,
+        "ipv4_address"
+            | "ipv4_prefix_length"
+            | "ipv4_subnet_mask"
+            | "ipv6_address"
+            | "ipv6_prefix_length"
+            | "ipv6_scope_id"
+            | "ipv6_dad_state"
+            | "ipv6_preferred_lifetime"
+            | "ipv6_valid_lifetime"
+    )
+}
+
+#[cfg(any(target_os = "windows", test))]
+struct UnicastSnapshot {
+    family: u16,
+    index: u32,
+    ordinal: usize,
+    address: Option<std::net::IpAddr>,
+    prefix: u8,
+    scope: u32,
+    dad: i32,
+    preferred: u32,
+    valid: u32,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl UnicastSnapshot {
+    fn supports(&self, id: &str) -> bool {
+        (self.family == 2 && id.starts_with("ipv4_"))
+            || (self.family == 23 && id.starts_with("ipv6_"))
+    }
+
+    fn value(&self, id: &str) -> Option<TypedValue> {
+        if !self.supports(id) {
+            return None;
+        }
+        match id {
+            "ipv4_address" | "ipv6_address" => self
+                .address
+                .map(|address| TypedValue::IpAddress(address.to_string())),
+            "ipv4_prefix_length" if self.prefix <= 32 => {
+                Some(TypedValue::UInt64(u64::from(self.prefix)))
+            }
+            "ipv4_subnet_mask" if self.prefix <= 32 => {
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - self.prefix)
+                };
+                Some(TypedValue::IpAddress(std::net::Ipv4Addr::from(mask).to_string()))
+            }
+            "ipv6_prefix_length" if self.prefix <= 128 => {
+                Some(TypedValue::UInt64(u64::from(self.prefix)))
+            }
+            "ipv6_scope_id" => Some(TypedValue::UInt64(u64::from(self.scope))),
+            "ipv6_dad_state" => {
+                let state = match self.dad {
+                    0 => "invalid",
+                    1 => "tentative",
+                    2 => "duplicate",
+                    3 => "deprecated",
+                    4 => "preferred",
+                    _ => return None,
+                };
+                Some(TypedValue::String(state.into()))
+            }
+            "ipv6_preferred_lifetime" => {
+                Some(TypedValue::DurationMs(u64::from(self.preferred) * 1000))
+            }
+            "ipv6_valid_lifetime" => Some(TypedValue::DurationMs(u64::from(self.valid) * 1000)),
+            _ => None,
+        }
+    }
+
+    fn instance(&self) -> InstanceId {
+        let family = if self.family == 2 { "ipv4" } else { "ipv6" };
+        InstanceId::new(format!("unicast_{family}_if{}_{}", self.index, self.ordinal))
+            .expect("unicast instance id is valid")
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod unicast_api {
+    use super::UnicastSnapshot;
+    use std::{
+        collections::BTreeMap,
+        net::{IpAddr, Ipv4Addr, Ipv6Addr},
+        ptr,
+    };
+    use windows::Win32::{
+        Foundation::{ERROR_NOT_FOUND, ERROR_SUCCESS},
+        NetworkManagement::IpHelper::{
+            FreeMibTable, GetUnicastIpAddressTable, MIB_UNICASTIPADDRESS_ROW,
+            MIB_UNICASTIPADDRESS_TABLE,
+        },
+        Networking::WinSock::AF_UNSPEC,
+    };
+
+    struct MibTable(*mut MIB_UNICASTIPADDRESS_TABLE);
+
+    impl Drop for MibTable {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { FreeMibTable(self.0.cast()) };
+            }
+        }
+    }
+
+    pub fn collect(
+        include_ipv4: bool,
+        include_ipv6: bool,
+    ) -> Result<Vec<UnicastSnapshot>, String> {
+        let mut raw = ptr::null_mut();
+        let result = unsafe { GetUnicastIpAddressTable(AF_UNSPEC, &mut raw) };
+        let table = MibTable(raw);
+        if result == ERROR_NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        if result != ERROR_SUCCESS {
+            return Err(format!("GetUnicastIpAddressTable failed: {result:?}"));
+        }
+        if table.0.is_null() {
+            return Ok(Vec::new());
+        }
+        let count = unsafe { (*table.0).NumEntries as usize };
+        let first = unsafe {
+            ptr::addr_of!((*table.0).Table).cast::<MIB_UNICASTIPADDRESS_ROW>()
+        };
+        let mut ordinals = BTreeMap::<(u16, u32), usize>::new();
+        let mut rows = Vec::with_capacity(count);
+        for offset in 0..count {
+            // APIの表にはアドレスが含まれるが、許可されたファミリーだけ値として保持する。
+            let row = unsafe { first.add(offset).read_unaligned() };
+            let family = unsafe { row.Address.si_family.0 };
+            if !matches!(family, 2 | 23) {
+                continue;
+            }
+            let address = match family {
+                2 if include_ipv4 => {
+                    Some(IpAddr::V4(Ipv4Addr::from(unsafe { row.Address.Ipv4.sin_addr })))
+                }
+                23 if include_ipv6 => {
+                    Some(IpAddr::V6(Ipv6Addr::from(unsafe { row.Address.Ipv6.sin6_addr })))
+                }
+                _ => None,
+            };
+            let ordinal = ordinals.entry((family, row.InterfaceIndex)).or_default();
+            rows.push(UnicastSnapshot {
+                family,
+                index: row.InterfaceIndex,
+                ordinal: *ordinal,
+                address,
+                prefix: row.OnLinkPrefixLength,
+                scope: if family == 23 {
+                    unsafe { row.ScopeId.Anonymous.Value }
+                } else {
+                    0
+                },
+                dad: row.DadState.0,
+                preferred: row.PreferredLifetime,
+                valid: row.ValidLifetime,
+            });
+            *ordinal += 1;
+        }
+        Ok(rows)
+    }
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -496,6 +683,7 @@ fn is_adapter_item(id: &str) -> bool {
     !id.starts_with("route_")
         && !id.starts_with("interface_")
         && !is_address_item(id)
+        && !is_unicast_item(id)
         && !STAT_ITEMS.contains(&id)
 }
 
@@ -556,17 +744,6 @@ impl NetworkWmiProvider {
             12 => "credentials_required",
             _ => "unknown",
         }
-    }
-    fn ipv4_mask_prefix(mask: &str) -> Option<u64> {
-        let address: std::net::Ipv4Addr = mask.parse().ok()?;
-        let bits = u32::from_be_bytes(address.octets());
-        let prefix = bits.leading_ones();
-        let expected = if prefix == 0 {
-            0
-        } else {
-            u32::MAX << (32 - prefix)
-        };
-        (bits == expected).then_some(u64::from(prefix))
     }
     fn make_item(
         id: &str,
@@ -646,7 +823,7 @@ impl NetworkWmiProvider {
             .filter(|item| is_adapter_item(item.as_str()))
         {
             let id = requested.as_str();
-            if id == "dns_suffix" {
+            if matches!(id, "dns_suffix" | "dns_search_list" | "dns_registration_enabled") {
                 if config_by_index.is_empty() {
                     items.push(Self::make_item(
                         id,
@@ -658,11 +835,46 @@ impl NetworkWmiProvider {
                     ));
                 }
                 for (index, config) in &config_by_index {
-                    let value = config
-                        .dns_domain
-                        .clone()
-                        .filter(|v| !v.is_empty())
-                        .map(TypedValue::String);
+                    if id == "dns_search_list" {
+                        let mut found = false;
+                        for (ordinal, suffix) in config
+                            .dns_search_order
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .enumerate()
+                        {
+                            if suffix.trim().is_empty() {
+                                continue;
+                            }
+                            found = true;
+                            items.push(Self::make_item(
+                                id,
+                                Some(
+                                    InstanceId::new(format!("adapter_{index}_dns_{ordinal}"))
+                                        .unwrap(),
+                                ),
+                                Some(TypedValue::String(suffix.clone())),
+                                None,
+                                &provider,
+                                &at,
+                            ));
+                        }
+                        if found {
+                            continue;
+                        }
+                    }
+                    let value = match id {
+                        "dns_suffix" => config
+                            .dns_domain
+                            .clone()
+                            .filter(|v| !v.is_empty())
+                            .map(TypedValue::String),
+                        "dns_registration_enabled" => {
+                            config.dns_registration_enabled.map(TypedValue::Boolean)
+                        }
+                        _ => None,
+                    };
                     items.push(Self::make_item(
                         id,
                         Some(InstanceId::new(format!("adapter_{index}")).unwrap()),
@@ -694,8 +906,6 @@ impl NetworkWmiProvider {
                     | "ipv4_dhcp_lease_end"
                     | "dhcp_lease_obtained"
                     | "dhcp_lease_expires"
-                    | "ipv4_subnet_mask"
-                    | "ipv4_prefix_length"
             ) {
                 config_error.as_deref()
             } else {
@@ -737,15 +947,6 @@ impl NetworkWmiProvider {
                     "ipv4_dhcp_lease_end" | "dhcp_lease_expires" => config.and_then(|v| {
                         dhcp_lease_value(v.dhcp_enabled, v.dhcp_lease_expires.as_deref())
                     }),
-                    "ipv4_subnet_mask" => config
-                        .and_then(|v| v.ip_subnet.as_ref())
-                        .and_then(|m| m.iter().find(|s| s.parse::<std::net::Ipv4Addr>().is_ok()))
-                        .cloned()
-                        .map(TypedValue::IpAddress),
-                    "ipv4_prefix_length" => config
-                        .and_then(|v| v.ip_subnet.as_ref())
-                        .and_then(|m| m.iter().find_map(|s| Self::ipv4_mask_prefix(s)))
-                        .map(TypedValue::UInt64),
                     _ => return Err(ProviderError::Unsupported),
                 };
                 items.push(Self::make_item(
@@ -779,16 +980,19 @@ impl NetworkWmiProvider {
                         let Some(index) = row.index else {
                             continue;
                         };
-                        let (kind, values) = match id {
-                            "ipv4_address" | "ipv6_address" => ("ip", &row.ip_address),
+                        let (kind, values): (&str, &[String]) = match id {
                             "ipv4_gateway" | "ipv6_gateway" | "gateway_address" => {
-                                ("gateway", &row.default_gateway)
+                                ("gateway", row.default_gateway.as_deref().unwrap_or_default())
                             }
-                            _ => ("dns", &row.dns_servers),
+                            "ipv4_dhcp_server" | "dhcp_server_ipv4" => {
+                                if row.dhcp_enabled != Some(true) {
+                                    continue;
+                                }
+                                ("dhcp", row.dhcp_server.as_ref().map(std::slice::from_ref).unwrap_or_default())
+                            }
+                            _ => ("dns", row.dns_servers.as_deref().unwrap_or_default()),
                         };
-                        for (ordinal, value) in
-                            address_values(id, values.as_deref().unwrap_or_default())
-                        {
+                        for (ordinal, value) in address_values(id, values) {
                             found = true;
                             items.push(Self::make_item(
                                 id,
@@ -813,6 +1017,50 @@ impl NetworkWmiProvider {
                         &provider,
                         &at,
                     ));
+                }
+            }
+        }
+
+        if request
+            .item_ids
+            .iter()
+            .any(|item| is_unicast_item(item.as_str()))
+        {
+            let wants = |id: &str| request.item_ids.iter().any(|item| item.as_str() == id);
+            let (rows, query_error) = match unicast_api::collect(
+                wants("ipv4_address"),
+                wants("ipv6_address"),
+            ) {
+                Ok(rows) => (rows, None),
+                Err(error) => (Vec::new(), Some(error)),
+            };
+            for requested in request
+                .item_ids
+                .iter()
+                .filter(|item| is_unicast_item(item.as_str()))
+            {
+                let id = requested.as_str();
+                let mut found = false;
+                for row in rows.iter().filter(|row| row.supports(id)) {
+                    found = true;
+                    items.push(Self::make_item(
+                        id,
+                        Some(row.instance()),
+                        row.value(id),
+                        None,
+                        &provider,
+                        &at,
+                    ));
+                }
+                if !found {
+                    let mut item =
+                        Self::make_item(id, None, None, query_error.as_deref(), &provider, &at);
+                    if let Some(error) = item.error.as_mut() {
+                        error.code = "NETWORK_UNICAST_QUERY_FAILED".into();
+                        error.domain = ErrorDomain::Win32;
+                        error.message_key = "collection.unicast_query_failed".into();
+                    }
+                    items.push(item);
                 }
             }
         }
@@ -1053,19 +1301,55 @@ impl Provider for NetworkWmiProvider {
 mod tests {
     use super::*;
     #[test]
-    fn converts_only_contiguous_ipv4_masks() {
+    fn unicast_values_validate_prefix_and_keep_addresses_optional() {
+        let mut row = UnicastSnapshot {
+            family: 2,
+            index: 7,
+            ordinal: 0,
+            address: None,
+            prefix: 24,
+            scope: 0,
+            dad: 4,
+            preferred: 60,
+            valid: u32::MAX,
+        };
+        assert_eq!(row.value("ipv4_address"), None);
+        assert_eq!(row.value("ipv4_prefix_length"), Some(TypedValue::UInt64(24)));
         assert_eq!(
-            NetworkWmiProvider::ipv4_mask_prefix("255.255.255.0"),
-            Some(24)
+            row.value("ipv4_subnet_mask"),
+            Some(TypedValue::IpAddress("255.255.255.0".into()))
+        );
+        row.prefix = 0;
+        assert_eq!(
+            row.value("ipv4_subnet_mask"),
+            Some(TypedValue::IpAddress("0.0.0.0".into()))
+        );
+        row.prefix = 33;
+        assert_eq!(row.value("ipv4_prefix_length"), None);
+        assert_eq!(row.value("ipv4_subnet_mask"), None);
+        let ipv4 = row.instance();
+        row.family = 23;
+        row.prefix = 64;
+        row.scope = 7;
+        assert_ne!(ipv4, row.instance());
+        assert_eq!(row.value("ipv6_address"), None);
+        assert_eq!(row.value("ipv6_prefix_length"), Some(TypedValue::UInt64(64)));
+        assert_eq!(row.value("ipv6_scope_id"), Some(TypedValue::UInt64(7)));
+        assert_eq!(
+            row.value("ipv6_dad_state"),
+            Some(TypedValue::String("preferred".into()))
         );
         assert_eq!(
-            NetworkWmiProvider::ipv4_mask_prefix("255.255.0.0"),
-            Some(16)
+            row.value("ipv6_valid_lifetime"),
+            Some(TypedValue::DurationMs(4_294_967_295_000))
         );
-        assert_eq!(NetworkWmiProvider::ipv4_mask_prefix("0.0.0.0"), Some(0));
-        assert_eq!(NetworkWmiProvider::ipv4_mask_prefix("255.0.255.0"), None);
-        assert_eq!(NetworkWmiProvider::ipv4_mask_prefix("not-an-address"), None);
+        row.prefix = 255;
+        row.dad = 99;
+        assert_eq!(row.value("ipv6_prefix_length"), None);
+        assert_eq!(row.value("ipv6_dad_state"), None);
+        assert!(!is_adapter_item("ipv6_prefix_length"));
     }
+
     #[test]
     fn identifies_ipv4_and_ipv6_default_routes() {
         assert!(is_default_route("0.0.0.0".parse().unwrap(), 0));

@@ -49,7 +49,7 @@ app.innerHTML = `
 
     <section id="network-sensitive-panel" class="network-sensitive-panel" hidden>
       <label><input id="include-sensitive-routes" type="checkbox"> ルート宛先・次ホップのIPアドレスも取得する</label>
-      <label><input id="include-sensitive-addresses" type="checkbox"> IPv4・IPv6アドレス、DNSサーバー、ゲートウェイのIPアドレスも取得する</label>
+      <label><input id="include-sensitive-addresses" type="checkbox"> IPv4・IPv6アドレス、DNSサーバー、ゲートウェイ、DHCPサーバーのIPアドレスも取得する</label>
       <p>IPアドレスは機微情報です。許可した種類だけ取得し、調査結果とCSVに含めます。チェック解除や別カテゴリへの切替時に該当情報を破棄します。保存済みCSVは変更しません。</p>
     </section>
 
@@ -99,7 +99,7 @@ let isCollecting = false;
 let isExporting = false;
 let routeConsentRevision = 0;
 let addressConsentRevision = 0;
-const sensitiveAddressIds = new Set(["ipv4_address", "ipv6_address", "ipv4_gateway", "ipv6_gateway", "dns_server_address", "gateway_address"]);
+const sensitiveAddressIds = new Set(["ipv4_address", "ipv6_address", "ipv4_gateway", "ipv6_gateway", "dns_server_address", "gateway_address", "ipv4_dhcp_server", "dhcp_server_ipv4"]);
 const resultsByCategory = new Map<string, CollectedItem[]>();
 
 const categoryInfo: Record<string, { title: string; description: string }> = {
@@ -138,6 +138,7 @@ const labels: Record<string, string> = {
   dhcp_lease_obtained: "DHCPリース取得日時", dhcp_lease_expires: "DHCPリース有効期限",
   interface_forwarding: "IP転送有効", interface_weak_host_send: "Weak Host送信有効", interface_weak_host_receive: "Weak Host受信有効", interface_router_discovery: "ルーター探索設定",
   network_bytes_received: "受信バイト数", network_bytes_sent: "送信バイト数", network_unicast_received: "受信ユニキャスト数", network_unicast_sent: "送信ユニキャスト数", network_packets_received: "受信パケット数", network_packets_sent: "送信パケット数", network_in_errors: "受信エラー数", network_out_errors: "送信エラー数", network_in_discards: "受信破棄数", network_out_discards: "送信破棄数",
+  ipv6_prefix_length: "IPv6プレフィックス長", ipv6_scope_id: "IPv6スコープID", ipv6_dad_state: "IPv6重複アドレス検出状態", ipv6_preferred_lifetime: "IPv6優先有効期間", ipv6_valid_lifetime: "IPv6有効期間", dns_search_list: "DNS検索サフィックス", dns_registration_enabled: "DNS動的登録有効", ipv4_dhcp_server: "IPv4 DHCPサーバー", dhcp_server_ipv4: "DHCPサーバー IPv4",
   route_family: "経路アドレスファミリー", route_destination: "経路宛先", route_prefix_length: "宛先プレフィックス長",
   route_next_hop: "次ホップ", route_interface_index: "経路インターフェースIndex", route_metric: "ルートメトリック",
   route_protocol: "ルートプロトコル", route_origin: "ルート由来", route_age: "経路経過時間",
@@ -165,7 +166,7 @@ function valueText(item: CollectedItem): string {
   if (item.value.type === "boolean") return value === true ? "はい" : value === false ? "いいえ" : "—";
   if (item.value.type === "bytes" && typeof value === "number") return `${new Intl.NumberFormat("ja-JP").format(value)} byte`;
   if (item.value.type === "duration_ms" && typeof value === "number") {
-    if ((item.item_id === "route_valid_lifetime" || item.item_id === "route_preferred_lifetime") && value === 4_294_967_295_000) return "無期限";
+    if ((item.item_id === "route_valid_lifetime" || item.item_id === "route_preferred_lifetime" || item.item_id === "ipv6_valid_lifetime" || item.item_id === "ipv6_preferred_lifetime") && value === 4_294_967_295_000) return "無期限";
     return `${new Intl.NumberFormat("ja-JP").format(value)} ms`;
   }
   if (typeof value === "number") return new Intl.NumberFormat("ja-JP", { maximumFractionDigits: 2 }).format(value);

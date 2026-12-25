@@ -27,6 +27,8 @@ const SENSITIVE_NETWORK_ADDRESSES: &[&str] = &[
     "ipv6_gateway",
     "dns_server_address",
     "gateway_address",
+    "ipv4_dhcp_server",
+    "dhcp_server_ipv4",
 ];
 
 fn requested_items_for_category(

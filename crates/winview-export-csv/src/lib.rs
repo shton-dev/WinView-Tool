@@ -114,6 +114,15 @@ fn item_name(item_id: &str) -> &str {
         "network_out_errors" => "送信エラー数",
         "network_in_discards" => "受信破棄数",
         "network_out_discards" => "送信破棄数",
+        "ipv6_prefix_length" => "IPv6プレフィックス長",
+        "ipv6_scope_id" => "IPv6スコープID",
+        "ipv6_dad_state" => "IPv6重複アドレス検出状態",
+        "ipv6_preferred_lifetime" => "IPv6優先有効期間",
+        "ipv6_valid_lifetime" => "IPv6有効期間",
+        "dns_search_list" => "DNS検索サフィックス",
+        "dns_registration_enabled" => "DNS動的登録有効",
+        "ipv4_dhcp_server" => "IPv4 DHCPサーバー",
+        "dhcp_server_ipv4" => "DHCPサーバー IPv4",
         _ => item_id,
     }
 }
