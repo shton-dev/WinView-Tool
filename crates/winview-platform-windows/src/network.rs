@@ -536,7 +536,14 @@ impl NetworkWmiProvider {
                         } else {
                             None
                         };
-                        items.push(Self::make_item(id, instance, Some(value), None, provider, at));
+                        items.push(Self::make_item(
+                            id,
+                            instance,
+                            Some(value),
+                            None,
+                            provider,
+                            at,
+                        ));
                     }
                 }
                 result => items.push(Self::make_item(
@@ -611,21 +618,21 @@ impl NetworkWmiProvider {
             return;
         }
         let count = unsafe { (*table.0).NumEntries as usize };
-        let first = unsafe {
-            std::ptr::addr_of!((*table.0).Table).cast::<MIB_UNICASTIPADDRESS_ROW>()
-        };
+        let first =
+            unsafe { std::ptr::addr_of!((*table.0).Table).cast::<MIB_UNICASTIPADDRESS_ROW>() };
         let mut ordinals = std::collections::BTreeMap::<u32, usize>::new();
         for index in 0..count {
             let row = unsafe { first.add(index).read_unaligned() };
             let ordinal = ordinals.entry(row.InterfaceIndex).or_default();
             *ordinal += 1;
-            let instance = InstanceId::new(format!("interface_{}_ipv6_{}", row.InterfaceIndex, ordinal)).unwrap();
+            let instance =
+                InstanceId::new(format!("interface_{}_ipv6_{}", row.InterfaceIndex, ordinal))
+                    .unwrap();
             for &id in &ids {
                 let value = match id {
                     "ipv6_address" => {
-                        let address = std::net::Ipv6Addr::from(unsafe {
-                            row.Address.Ipv6.sin6_addr
-                        });
+                        let address =
+                            std::net::Ipv6Addr::from(unsafe { row.Address.Ipv6.sin6_addr });
                         let scope = unsafe { row.ScopeId.Value };
                         let text = if scope == 0 {
                             address.to_string()
@@ -637,9 +644,8 @@ impl NetworkWmiProvider {
                     "ipv6_prefix_length" => (row.OnLinkPrefixLength <= 128)
                         .then(|| TypedValue::UInt64(u64::from(row.OnLinkPrefixLength))),
                     "ipv6_address_type" => {
-                        let address = std::net::Ipv6Addr::from(unsafe {
-                            row.Address.Ipv6.sin6_addr
-                        });
+                        let address =
+                            std::net::Ipv6Addr::from(unsafe { row.Address.Ipv6.sin6_addr });
                         let kind = if address.is_loopback() {
                             "loopback"
                         } else if address.is_unspecified() {
@@ -655,7 +661,9 @@ impl NetworkWmiProvider {
                         };
                         Some(TypedValue::String(kind.into()))
                     }
-                    "ipv6_scope_id" => Some(TypedValue::UInt64(u64::from(unsafe { row.ScopeId.Value }))),
+                    "ipv6_scope_id" => {
+                        Some(TypedValue::UInt64(u64::from(unsafe { row.ScopeId.Value })))
+                    }
                     "ipv6_dad_state" => Some(TypedValue::String(match row.DadState.0 {
                         0 => "invalid".into(),
                         1 => "tentative".into(),
@@ -670,7 +678,14 @@ impl NetworkWmiProvider {
                         .then(|| TypedValue::DurationMs(u64::from(row.ValidLifetime) * 1000)),
                     _ => None,
                 };
-                items.push(Self::make_item(id, Some(instance.clone()), value, None, provider, at));
+                items.push(Self::make_item(
+                    id,
+                    Some(instance.clone()),
+                    value,
+                    None,
+                    provider,
+                    at,
+                ));
             }
         }
         if count == 0 {
