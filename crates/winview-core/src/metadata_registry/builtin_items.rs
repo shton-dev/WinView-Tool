@@ -1839,7 +1839,7 @@ const ITEMS: &[BuiltinItemRow] = &[
         "SystemInfo",
         "-",
         true,
-        "REG",
+        "WMI",
     ),
     (
         "network",
