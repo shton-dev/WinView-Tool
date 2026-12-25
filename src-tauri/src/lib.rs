@@ -20,11 +20,21 @@ fn app_status() -> String {
     format!("{core} / {collectors} / {platform} / {export}")
 }
 
+const SENSITIVE_NETWORK_ADDRESSES: &[&str] = &[
+    "ipv4_address",
+    "ipv6_address",
+    "ipv4_gateway",
+    "ipv6_gateway",
+    "dns_server_address",
+    "gateway_address",
+];
+
 fn requested_items_for_category(
     metadata: &MetadataRegistry,
     category_id: &CategoryId,
     level: CollectionLevel,
     include_sensitive_routes: bool,
+    include_sensitive_addresses: bool,
 ) -> Result<Vec<ItemId>, String> {
     let mut requested: Vec<ItemId> = metadata
         .items_for_level(level)
@@ -39,6 +49,14 @@ fn requested_items_for_category(
             }
         }
     }
+    if category_id.as_str() == "network" && include_sensitive_addresses {
+        for id in SENSITIVE_NETWORK_ADDRESSES {
+            let item_id = ItemId::new(*id).map_err(|error| error.to_string())?;
+            if metadata.item(&item_id).is_some() && !requested.contains(&item_id) {
+                requested.push(item_id);
+            }
+        }
+    }
     Ok(requested)
 }
 
@@ -46,6 +64,7 @@ fn collect_category_blocking(
     category: String,
     level: String,
     include_sensitive_routes: bool,
+    include_sensitive_addresses: bool,
 ) -> Result<Vec<CollectedItem>, String> {
     let category_id = CategoryId::new(category.clone()).map_err(|error| error.to_string())?;
     let collection_level = match level.as_str() {
@@ -60,6 +79,7 @@ fn collect_category_blocking(
         &category_id,
         collection_level,
         include_sensitive_routes,
+        include_sensitive_addresses,
     )?;
     let mut providers = ProviderRegistry::default();
     providers
@@ -113,9 +133,15 @@ async fn collect_category(
     category_id: String,
     collection_level: String,
     include_sensitive_routes: bool,
+    include_sensitive_addresses: bool,
 ) -> Result<Vec<CollectedItem>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        collect_category_blocking(category_id, collection_level, include_sensitive_routes)
+        collect_category_blocking(
+            category_id,
+            collection_level,
+            include_sensitive_routes,
+            include_sensitive_addresses,
+        )
     })
     .await
     .map_err(|error| error.to_string())?
@@ -192,7 +218,7 @@ mod tests {
         let metadata = builtin_registry().unwrap();
         let category = CategoryId::new("network").unwrap();
         let denied =
-            requested_items_for_category(&metadata, &category, CollectionLevel::Full, false)
+            requested_items_for_category(&metadata, &category, CollectionLevel::Full, false, false)
                 .unwrap();
         assert!(
             !denied
@@ -202,7 +228,7 @@ mod tests {
         assert!(!denied.iter().any(|id| id.as_str() == "network_adapter_mac"));
 
         let allowed =
-            requested_items_for_category(&metadata, &category, CollectionLevel::Full, true)
+            requested_items_for_category(&metadata, &category, CollectionLevel::Full, true, false)
                 .unwrap();
         assert!(allowed.iter().any(|id| id.as_str() == "route_destination"));
         assert!(allowed.iter().any(|id| id.as_str() == "route_next_hop"));
@@ -211,6 +237,29 @@ mod tests {
                 .iter()
                 .any(|id| id.as_str() == "network_adapter_mac")
         );
+    }
+
+    #[test]
+    fn address_consent_is_independent_of_route_consent() {
+        let metadata = builtin_registry().unwrap();
+        let category = CategoryId::new("network").unwrap();
+        for level in [
+            CollectionLevel::Basic,
+            CollectionLevel::Standard,
+            CollectionLevel::Full,
+        ] {
+            let denied = requested_items_for_category(&metadata, &category, level, true, false)
+                .unwrap();
+            let allowed = requested_items_for_category(&metadata, &category, level, false, true)
+                .unwrap();
+            for id in SENSITIVE_NETWORK_ADDRESSES {
+                assert!(!denied.iter().any(|item| item.as_str() == *id));
+                assert!(allowed.iter().any(|item| item.as_str() == *id));
+            }
+            assert!(!allowed.iter().any(|id| id.as_str() == "route_destination"));
+            assert!(!allowed.iter().any(|id| id.as_str() == "route_next_hop"));
+            assert!(!allowed.iter().any(|id| id.as_str() == "network_adapter_mac"));
+        }
     }
 
     #[test]
@@ -260,10 +309,10 @@ mod tests {
         let metadata = builtin_registry().unwrap();
         let category = CategoryId::new("cpu").unwrap();
         let normal =
-            requested_items_for_category(&metadata, &category, CollectionLevel::Full, false)
+            requested_items_for_category(&metadata, &category, CollectionLevel::Full, false, false)
                 .unwrap();
         let with_route_consent =
-            requested_items_for_category(&metadata, &category, CollectionLevel::Full, true)
+            requested_items_for_category(&metadata, &category, CollectionLevel::Full, true, false)
                 .unwrap();
         assert_eq!(normal, with_route_consent);
     }

@@ -28,6 +28,12 @@ const ITEMS: &[&str] = &[
     "dhcp_lease_obtained",
     "dhcp_lease_expires",
     "dns_suffix",
+    "ipv4_address",
+    "ipv6_address",
+    "ipv4_gateway",
+    "ipv6_gateway",
+    "dns_server_address",
+    "gateway_address",
     "interface_metric_ipv4",
     "interface_metric_ipv6",
     "route_family",
@@ -87,6 +93,23 @@ mod windows_impl {
         #[serde(rename = "DNSDomain")]
         pub dns_domain: Option<String>,
     }
+    #[derive(Debug, Deserialize)]
+    pub struct AddressRecord {
+        #[serde(rename = "Index")]
+        pub index: Option<u32>,
+        #[serde(rename = "IPAddress")]
+        pub ip_address: Option<Vec<String>>,
+        #[serde(rename = "DefaultIPGateway")]
+        pub default_gateway: Option<Vec<String>>,
+        #[serde(rename = "DNSServerSearchOrder")]
+        pub dns_servers: Option<Vec<String>>,
+    }
+
+    pub fn addresses(con: &WMIConnection) -> Result<Vec<AddressRecord>, String> {
+        con.raw_query::<AddressRecord>("SELECT Index, IPAddress, DefaultIPGateway, DNSServerSearchOrder FROM Win32_NetworkAdapterConfiguration")
+            .map_err(|_| "ネットワークアドレスのWMI取得に失敗しました".into())
+    }
+
     pub fn adapters(con: &WMIConnection) -> Result<Vec<AdapterRecord>, String> {
         con.raw_query::<AdapterRecord>("SELECT Index, InterfaceIndex, Name, Description, AdapterType, NetConnectionStatus, Speed, PhysicalAdapter, NetEnabled FROM Win32_NetworkAdapter").map_err(|e| e.to_string())
     }
@@ -256,8 +279,44 @@ mod interface_api {
 }
 
 #[cfg(any(target_os = "windows", test))]
+fn is_address_item(id: &str) -> bool {
+    matches!(
+        id,
+        "ipv4_address"
+            | "ipv6_address"
+            | "ipv4_gateway"
+            | "ipv6_gateway"
+            | "dns_server_address"
+            | "gateway_address"
+    )
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn address_values(id: &str, values: &[String]) -> Vec<(usize, TypedValue)> {
+    values
+        .iter()
+        .enumerate()
+        .filter_map(|(index, value)| {
+            let address = if let Some((ip, scope)) = value.split_once('%') {
+                scope.parse::<u32>().ok()?;
+                std::net::IpAddr::V6(ip.parse().ok()?)
+            } else {
+                value.parse::<std::net::IpAddr>().ok()?
+            };
+            let matches_family = match id {
+                "ipv4_address" | "ipv4_gateway" => address.is_ipv4(),
+                "ipv6_address" | "ipv6_gateway" => address.is_ipv6(),
+                "dns_server_address" | "gateway_address" => true,
+                _ => false,
+            };
+            matches_family.then(|| (index, TypedValue::IpAddress(address.to_string())))
+        })
+        .collect()
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn is_adapter_item(id: &str) -> bool {
-    !id.starts_with("route_") && !id.starts_with("interface_metric_")
+    !id.starts_with("route_") && !id.starts_with("interface_metric_") && !is_address_item(id)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -520,6 +579,64 @@ impl NetworkWmiProvider {
             }
         }
 
+        if request
+            .item_ids
+            .iter()
+            .any(|item| is_address_item(item.as_str()))
+        {
+            let rows = wmi::WMIConnection::new()
+                .map_err(|_| "WMI接続に失敗しました".to_string())
+                .and_then(|connection| windows_impl::addresses(&connection));
+            for requested in request
+                .item_ids
+                .iter()
+                .filter(|item| is_address_item(item.as_str()))
+            {
+                let id = requested.as_str();
+                let mut found = false;
+                if let Ok(rows) = &rows {
+                    for row in rows {
+                        let Some(index) = row.index else {
+                            continue;
+                        };
+                        let (kind, values) = match id {
+                            "ipv4_address" | "ipv6_address" => ("ip", &row.ip_address),
+                            "ipv4_gateway" | "ipv6_gateway" | "gateway_address" => {
+                                ("gateway", &row.default_gateway)
+                            }
+                            _ => ("dns", &row.dns_servers),
+                        };
+                        for (ordinal, value) in
+                            address_values(id, values.as_deref().unwrap_or_default())
+                        {
+                            found = true;
+                            items.push(Self::make_item(
+                                id,
+                                Some(
+                                    InstanceId::new(format!("adapter_{index}_{kind}_{ordinal}"))
+                                        .unwrap(),
+                                ),
+                                Some(value),
+                                None,
+                                &provider,
+                                &at,
+                            ));
+                        }
+                    }
+                }
+                if !found {
+                    items.push(Self::make_item(
+                        id,
+                        None,
+                        None,
+                        rows.as_ref().err().map(String::as_str),
+                        &provider,
+                        &at,
+                    ));
+                }
+            }
+        }
+
         let metric_requested = request
             .item_ids
             .iter()
@@ -740,6 +857,27 @@ mod tests {
         assert!(!is_adapter_item("interface_metric_ipv6"));
         assert!(!is_adapter_item("route_metric"));
         assert!(is_adapter_item("network_adapter_name"));
+    }
+
+    #[test]
+    fn address_values_filter_family_and_keep_original_ordinals() {
+        let addresses = [
+            "192.0.2.1".into(),
+            "invalid".into(),
+            "fe80::1%12".into(),
+            "192.0.2.2%12".into(),
+        ];
+        assert_eq!(
+            address_values("ipv4_address", &addresses),
+            vec![(0, TypedValue::IpAddress("192.0.2.1".into()))]
+        );
+        assert_eq!(
+            address_values("ipv6_address", &addresses),
+            vec![(2, TypedValue::IpAddress("fe80::1".into()))]
+        );
+        assert_eq!(address_values("dns_server_address", &addresses).len(), 2);
+        assert!(!is_adapter_item("ipv4_address"));
+        assert!(!is_adapter_item("dns_server_address"));
     }
 
     #[test]

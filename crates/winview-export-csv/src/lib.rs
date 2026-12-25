@@ -94,6 +94,12 @@ fn item_name(item_id: &str) -> &str {
         "ipv4_dhcp_lease_end" => "IPv4 DHCPリース有効期限",
         "dhcp_lease_obtained" => "DHCPリース取得日時",
         "dhcp_lease_expires" => "DHCPリース有効期限",
+        "ipv4_address" => "IPv4アドレス",
+        "ipv6_address" => "IPv6アドレス",
+        "ipv4_gateway" => "IPv4ゲートウェイ",
+        "ipv6_gateway" => "IPv6ゲートウェイ",
+        "dns_server_address" => "DNSサーバー",
+        "gateway_address" => "ゲートウェイアドレス",
         _ => item_id,
     }
 }
