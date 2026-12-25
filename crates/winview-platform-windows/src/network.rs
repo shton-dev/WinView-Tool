@@ -12,6 +12,8 @@ const ITEMS: &[&str] = &[
     "network_adapter_name",
     "network_adapter_description",
     "network_adapter_index",
+    "network_adapter_guid",
+    "network_adapter_mac",
     "network_adapter_luid",
     "network_adapter_type",
     "network_adapter_status",
@@ -403,7 +405,8 @@ mod interface_api {
 
 #[cfg(any(target_os = "windows", test))]
 fn is_adapter_item(id: &str) -> bool {
-    id.starts_with("network_adapter_") && id != "network_adapter_mtu"
+    id.starts_with("network_adapter_")
+        && !matches!(id, "network_adapter_mtu" | "network_adapter_guid" | "network_adapter_mac")
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -563,6 +566,81 @@ impl NetworkWmiProvider {
                     provider,
                     at,
                 ));
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn collect_adapter_identifiers(
+        items: &mut Vec<CollectedItem>,
+        request: &ProviderRequest,
+        provider: &ProviderId,
+        at: &str,
+    ) {
+        use wmi::{Variant, WMIConnection};
+
+        for (id, column) in [
+            ("network_adapter_guid", "GUID"),
+            ("network_adapter_mac", "MACAddress"),
+        ] {
+            if !request.item_ids.iter().any(|item| item.as_str() == id) {
+                continue;
+            }
+            let result = (|| -> Result<Vec<CollectedItem>, String> {
+                let con = WMIConnection::new()
+                    .map_err(|_| "NIC識別情報に接続できません".to_string())?;
+                let rows = con
+                    .exec_query(format!("SELECT Index, {column} FROM Win32_NetworkAdapter"))
+                    .map_err(|_| "NIC識別情報を取得できません".to_string())?;
+                let mut result = Vec::new();
+                for row in rows {
+                    let row = row.map_err(|_| "NICを列挙できません".to_string())?;
+                    let index = row
+                        .get_property("Index")
+                        .and_then(u32::try_from)
+                        .map_err(|_| "NICのIndexを取得できません".to_string())?;
+                    let instance = InstanceId::new(format!("adapter_{index}")).unwrap();
+                    let (value, error) = match row.get_property(column) {
+                        Ok(Variant::Null | Variant::Empty) => (None, None),
+                        Ok(Variant::String(s)) if s.trim().is_empty() => (None, None),
+                        Ok(Variant::String(s)) if id == "network_adapter_guid" => {
+                            (Some(TypedValue::String(s)), None)
+                        }
+                        Ok(Variant::String(s)) => {
+                            let octets: Vec<_> = s.split(':').collect();
+                            if octets.len() == 6
+                                && octets.iter().all(|part| {
+                                    part.len() == 2 && u8::from_str_radix(part, 16).is_ok()
+                                })
+                            {
+                                (Some(TypedValue::MacAddress(s.to_ascii_uppercase())), None)
+                            } else {
+                                (None, Some("MACアドレスの形式が不正です"))
+                            }
+                        }
+                        _ => (None, Some("NIC識別情報の列を取得できません")),
+                    };
+                    result.push(Self::make_item(
+                        id,
+                        Some(instance),
+                        value,
+                        error,
+                        provider,
+                        at,
+                    ));
+                }
+                Ok(result)
+            })();
+            match result {
+                Ok(rows) if !rows.is_empty() => items.extend(rows),
+                result => items.push(Self::make_item(
+                    id,
+                    None,
+                    None,
+                    result.as_ref().err().map(String::as_str),
+                    provider,
+                    at,
+                )),
             }
         }
     }
@@ -819,6 +897,7 @@ impl NetworkWmiProvider {
                 configuration::collect(&mut items, &config_ids, connection, &provider, &at);
             }
         }
+        Self::collect_adapter_identifiers(&mut items, request, &provider, &at);
         Self::collect_dns_global(&mut items, request, &provider, &at);
         Self::collect_ipv6_details(&mut items, request, &provider, &at);
         statistics::collect(&mut items, request, &provider, &at);
