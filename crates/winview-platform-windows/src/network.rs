@@ -36,6 +36,10 @@ const ITEMS: &[&str] = &[
     "gateway_address",
     "interface_metric_ipv4",
     "interface_metric_ipv6",
+    "interface_forwarding",
+    "interface_weak_host_send",
+    "interface_weak_host_receive",
+    "interface_router_discovery",
     "route_family",
     "route_destination",
     "route_prefix_length",
@@ -226,9 +230,53 @@ fn interface_metric_item(family: u16) -> Option<&'static str> {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+struct InterfaceSnapshot {
+    family: u16,
+    index: u32,
+    metric: u32,
+    forwarding: bool,
+    weak_host_send: bool,
+    weak_host_receive: bool,
+    router_discovery: i32,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl InterfaceSnapshot {
+    fn value(&self, id: &str) -> Option<TypedValue> {
+        let metric_item = interface_metric_item(self.family)?;
+        match id {
+            id if id == metric_item => Some(TypedValue::UInt64(u64::from(self.metric))),
+            "interface_forwarding" => Some(TypedValue::Boolean(self.forwarding)),
+            "interface_weak_host_send" => Some(TypedValue::Boolean(self.weak_host_send)),
+            "interface_weak_host_receive" => Some(TypedValue::Boolean(self.weak_host_receive)),
+            "interface_router_discovery" => {
+                let value = match self.router_discovery {
+                    0 => "disabled",
+                    1 => "enabled",
+                    2 => "dhcp",
+                    _ => return None,
+                };
+                Some(TypedValue::String(value.into()))
+            }
+            _ => None,
+        }
+    }
+
+    fn instance(&self, id: &str) -> InstanceId {
+        let family = if self.family == 2 { "ipv4" } else { "ipv6" };
+        let name = if id.starts_with("interface_metric_") {
+            format!("interface_{}", self.index)
+        } else {
+            format!("interface_{family}_{}", self.index)
+        };
+        InstanceId::new(name).expect("interface instance id is valid")
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod interface_api {
-    use super::interface_metric_item;
+    use super::{InterfaceSnapshot, interface_metric_item};
     use std::ptr;
     use windows::Win32::{
         Foundation::{ERROR_NOT_FOUND, ERROR_SUCCESS},
@@ -250,7 +298,7 @@ mod interface_api {
         }
     }
 
-    pub fn collect_metrics() -> Result<Vec<(&'static str, u32, u32)>, String> {
+    pub fn collect_interfaces() -> Result<Vec<InterfaceSnapshot>, String> {
         let mut raw = ptr::null_mut();
         let result = unsafe { GetIpInterfaceTable(AF_UNSPEC, &mut raw) };
         let table = MibTable(raw);
@@ -266,15 +314,23 @@ mod interface_api {
 
         let count = unsafe { (*table.0).NumEntries as usize };
         let first = unsafe { ptr::addr_of!((*table.0).Table).cast::<MIB_IPINTERFACE_ROW>() };
-        let mut metrics = Vec::with_capacity(count);
+        let mut interfaces = Vec::with_capacity(count);
         for index in 0..count {
             // API所有の可変長テーブル。MibTableが解放するまで読み取れる。
             let row = unsafe { first.add(index).read_unaligned() };
-            if let Some(item) = interface_metric_item(row.Family.0) {
-                metrics.push((item, row.InterfaceIndex, row.Metric));
+            if interface_metric_item(row.Family.0).is_some() {
+                interfaces.push(InterfaceSnapshot {
+                    family: row.Family.0,
+                    index: row.InterfaceIndex,
+                    metric: row.Metric,
+                    forwarding: row.ForwardingEnabled,
+                    weak_host_send: row.WeakHostSend,
+                    weak_host_receive: row.WeakHostReceive,
+                    router_discovery: row.RouterDiscoveryBehavior.0,
+                });
             }
         }
-        Ok(metrics)
+        Ok(interfaces)
     }
 }
 
@@ -316,7 +372,7 @@ fn address_values(id: &str, values: &[String]) -> Vec<(usize, TypedValue)> {
 
 #[cfg(any(target_os = "windows", test))]
 fn is_adapter_item(id: &str) -> bool {
-    !id.starts_with("route_") && !id.starts_with("interface_metric_") && !is_address_item(id)
+    !id.starts_with("route_") && !id.starts_with("interface_") && !is_address_item(id)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -637,39 +693,47 @@ impl NetworkWmiProvider {
             }
         }
 
-        let metric_requested = request
+        let interface_requested = request
             .item_ids
             .iter()
-            .any(|item| item.as_str().starts_with("interface_metric_"));
-        if metric_requested {
-            let (metrics, metric_error) = match interface_api::collect_metrics() {
+            .any(|item| item.as_str().starts_with("interface_"));
+        if interface_requested {
+            let (interfaces, interface_error) = match interface_api::collect_interfaces() {
                 Ok(rows) => (rows, None),
                 Err(error) => (Vec::new(), Some(error)),
             };
             for requested in request
                 .item_ids
                 .iter()
-                .filter(|item| item.as_str().starts_with("interface_metric_"))
+                .filter(|item| item.as_str().starts_with("interface_"))
             {
                 let id = requested.as_str();
                 let mut found = false;
-                for &(item, index, metric) in &metrics {
-                    if item != id {
+                for interface in &interfaces {
+                    if id.starts_with("interface_metric_")
+                        && interface_metric_item(interface.family) != Some(id)
+                    {
                         continue;
                     }
                     found = true;
                     items.push(Self::make_item(
                         id,
-                        Some(InstanceId::new(format!("interface_{index}")).unwrap()),
-                        Some(TypedValue::UInt64(u64::from(metric))),
+                        Some(interface.instance(id)),
+                        interface.value(id),
                         None,
                         &provider,
                         &at,
                     ));
                 }
                 if !found {
-                    let mut item =
-                        Self::make_item(id, None, None, metric_error.as_deref(), &provider, &at);
+                    let mut item = Self::make_item(
+                        id,
+                        None,
+                        None,
+                        interface_error.as_deref(),
+                        &provider,
+                        &at,
+                    );
                     if let Some(error) = item.error.as_mut() {
                         error.code = "NETWORK_INTERFACE_QUERY_FAILED".into();
                         error.domain = ErrorDomain::Win32;
@@ -857,6 +921,46 @@ mod tests {
         assert!(!is_adapter_item("interface_metric_ipv6"));
         assert!(!is_adapter_item("route_metric"));
         assert!(is_adapter_item("network_adapter_name"));
+    }
+
+    #[test]
+    fn interface_details_preserve_family_and_unknown_router_state() {
+        let mut row = InterfaceSnapshot {
+            family: 2,
+            index: 7,
+            metric: 25,
+            forwarding: false,
+            weak_host_send: true,
+            weak_host_receive: false,
+            router_discovery: 2,
+        };
+        assert_eq!(
+            row.value("interface_metric_ipv4"),
+            Some(TypedValue::UInt64(25))
+        );
+        assert_eq!(row.value("interface_metric_ipv6"), None);
+        assert_eq!(
+            row.value("interface_forwarding"),
+            Some(TypedValue::Boolean(false))
+        );
+        assert_eq!(
+            row.value("interface_weak_host_send"),
+            Some(TypedValue::Boolean(true))
+        );
+        assert_eq!(
+            row.value("interface_weak_host_receive"),
+            Some(TypedValue::Boolean(false))
+        );
+        assert_eq!(
+            row.value("interface_router_discovery"),
+            Some(TypedValue::String("dhcp".into()))
+        );
+        let ipv4 = row.instance("interface_forwarding");
+        row.family = 23;
+        assert_ne!(ipv4, row.instance("interface_forwarding"));
+        row.router_discovery = -1;
+        assert_eq!(row.value("interface_router_discovery"), None);
+        assert!(!is_adapter_item("interface_forwarding"));
     }
 
     #[test]

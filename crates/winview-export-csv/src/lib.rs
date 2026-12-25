@@ -100,6 +100,10 @@ fn item_name(item_id: &str) -> &str {
         "ipv6_gateway" => "IPv6ゲートウェイ",
         "dns_server_address" => "DNSサーバー",
         "gateway_address" => "ゲートウェイアドレス",
+        "interface_forwarding" => "IP転送有効",
+        "interface_weak_host_send" => "Weak Host送信有効",
+        "interface_weak_host_receive" => "Weak Host受信有効",
+        "interface_router_discovery" => "ルーター探索設定",
         _ => item_id,
     }
 }
