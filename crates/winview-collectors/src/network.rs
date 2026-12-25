@@ -33,6 +33,8 @@ impl Default for NetworkCollector {
                 "dhcp_lease_obtained",
                 "dhcp_lease_expires",
                 "dns_suffix",
+                "proxy_user_enabled",
+                "proxy_auto_detect",
                 "ipv6_prefix_length",
                 "ipv6_scope_id",
                 "ipv6_dad_state",

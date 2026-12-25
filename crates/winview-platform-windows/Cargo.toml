@@ -16,7 +16,9 @@ windows = { version = "0.61", features = [
   "Win32_System_Power",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
-  "Win32_Networking_WinSock"
+  "Win32_Networking_WinSock",
+  "Win32_Networking_WinHttp",
+  "Win32_System_Memory"
 ] }
 serde = { version = "1", features = ["derive"] }
 wmi = "0.18.4"

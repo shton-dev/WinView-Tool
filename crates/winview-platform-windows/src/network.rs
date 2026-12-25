@@ -28,6 +28,8 @@ const ITEMS: &[&str] = &[
     "dhcp_lease_obtained",
     "dhcp_lease_expires",
     "dns_suffix",
+    "proxy_user_enabled",
+    "proxy_auto_detect",
     "ipv6_prefix_length",
     "ipv6_scope_id",
     "ipv6_dad_state",
@@ -677,6 +679,45 @@ mod statistics_api {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod proxy_api {
+    use windows::Win32::{
+        Foundation::{GlobalFree, HGLOBAL},
+        Networking::WinHttp::{
+            WINHTTP_CURRENT_USER_IE_PROXY_CONFIG, WinHttpGetIEProxyConfigForCurrentUser,
+        },
+    };
+
+    #[derive(Default)]
+    struct Config(WINHTTP_CURRENT_USER_IE_PROXY_CONFIG);
+
+    impl Drop for Config {
+        fn drop(&mut self) {
+            for value in [
+                self.0.lpszProxy,
+                self.0.lpszProxyBypass,
+                self.0.lpszAutoConfigUrl,
+            ] {
+                if !value.is_null() {
+                    let _ = unsafe { GlobalFree(Some(HGLOBAL(value.0.cast()))) };
+                }
+            }
+        }
+    }
+
+    pub fn flags() -> Result<(bool, bool), String> {
+        let mut config = Config::default();
+        unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut config.0) }
+            .map_err(|error| format!("Proxy configuration query failed: {:?}", error.code()))?;
+        Ok((!config.0.lpszProxy.is_null(), config.0.fAutoDetect.as_bool()))
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn is_proxy_item(id: &str) -> bool {
+    matches!(id, "proxy_user_enabled" | "proxy_auto_detect")
+}
+
 #[cfg(any(target_os = "windows", test))]
 fn is_adapter_item(id: &str) -> bool {
     !id.starts_with("route_")
@@ -684,6 +725,7 @@ fn is_adapter_item(id: &str) -> bool {
         && !is_address_item(id)
         && !is_unicast_item(id)
         && !STAT_ITEMS.contains(&id)
+        && !is_proxy_item(id)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -785,6 +827,41 @@ impl NetworkWmiProvider {
         let at = Self::now();
         let provider = self.id();
         let mut items = Vec::new();
+        if request
+            .item_ids
+            .iter()
+            .any(|item| is_proxy_item(item.as_str()))
+        {
+            let flags = proxy_api::flags();
+            for requested in request
+                .item_ids
+                .iter()
+                .filter(|item| is_proxy_item(item.as_str()))
+            {
+                let id = requested.as_str();
+                let value = flags.as_ref().ok().map(|&(manual, auto)| {
+                    TypedValue::Boolean(if id == "proxy_user_enabled" {
+                        manual
+                    } else {
+                        auto
+                    })
+                });
+                let mut item = Self::make_item(
+                    id,
+                    None,
+                    value,
+                    flags.as_ref().err().map(String::as_str),
+                    &provider,
+                    &at,
+                );
+                if let Some(error) = item.error.as_mut() {
+                    error.code = "NETWORK_PROXY_QUERY_FAILED".into();
+                    error.domain = ErrorDomain::Win32;
+                    error.message_key = "collection.proxy_query_failed".into();
+                }
+                items.push(item);
+            }
+        }
         let adapter_requested = request
             .item_ids
             .iter()
