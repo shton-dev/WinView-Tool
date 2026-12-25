@@ -21,6 +21,7 @@ const permissionGroups = [
   { key: "gateways", label: "ゲートウェイ", items: ["ipv4_gateway", "ipv6_gateway", "gateway_address"] },
   { key: "dhcp", label: "DHCPサーバー（IPv4）", items: ["dhcp_server_ipv4"] },
   { key: "routes", label: "ルート宛先・次ホップ", items: ["route_destination", "route_next_hop"] },
+  { key: "proxy", label: "プロキシ接続先・除外先・PAC URL", items: ["proxy_winhttp_server", "proxy_winhttp_bypass", "proxy_user_server", "proxy_user_bypass", "proxy_pac_url"] },
 ];
 const groupForItem = new Map(permissionGroups.flatMap(group =>
   group.items.map(id => [id, group.key] as const)
@@ -60,7 +61,7 @@ app.innerHTML = `
 
     <section id="network-sensitive-panel" class="network-sensitive-panel" hidden>
       <fieldset>
-        <legend>取得してCSVに含めるIPアドレス</legend>
+        <legend>取得してCSVに含める機微情報</legend>
         <div class="permissions">
           ${permissionGroups.map(group => `<label><input type="checkbox" autocomplete="off" value="${group.key}">${group.label}</label>`).join("")}
         </div>
