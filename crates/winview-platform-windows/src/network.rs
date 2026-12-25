@@ -551,7 +551,17 @@ impl NetworkWmiProvider {
             .item_ids
             .iter()
             .map(ItemId::as_str)
-            .filter(|id| matches!(*id, "ipv6_scope_id" | "ipv6_dad_state" | "ipv6_preferred_lifetime" | "ipv6_valid_lifetime"))
+            .filter(|id| {
+                matches!(
+                    *id,
+                    "ipv6_address"
+                        | "ipv6_prefix_length"
+                        | "ipv6_scope_id"
+                        | "ipv6_dad_state"
+                        | "ipv6_preferred_lifetime"
+                        | "ipv6_valid_lifetime"
+                )
+            })
             .collect();
         if ids.is_empty() {
             return;
@@ -591,6 +601,21 @@ impl NetworkWmiProvider {
             let instance = InstanceId::new(format!("interface_{}_ipv6_{}", row.InterfaceIndex, ordinal)).unwrap();
             for &id in &ids {
                 let value = match id {
+                    "ipv6_address" => {
+                        let address = std::net::Ipv6Addr::from(unsafe {
+                            row.Address.Ipv6.sin6_addr
+                        });
+                        let scope = unsafe { row.ScopeId.Value };
+                        let text = if scope == 0 {
+                            address.to_string()
+                        } else {
+                            format!("{address}%{scope}")
+                        };
+                        Some(TypedValue::IpAddress(text))
+                    }
+                    "ipv6_prefix_length" => Some(TypedValue::UInt64(u64::from(
+                        row.OnLinkPrefixLength,
+                    ))),
                     "ipv6_scope_id" => Some(TypedValue::UInt64(u64::from(unsafe { row.ScopeId.Value }))),
                     "ipv6_dad_state" => Some(TypedValue::String(match row.DadState.0 {
                         0 => "invalid".into(),
@@ -634,6 +659,7 @@ impl NetworkWmiProvider {
             .item_ids
             .iter()
             .map(ItemId::as_str)
+            .filter(|id| !matches!(*id, "ipv6_address" | "ipv6_prefix_length"))
             .filter(|id| configuration::column(id).is_some())
             .collect();
         if !adapter_ids.is_empty() || !config_ids.is_empty() {
