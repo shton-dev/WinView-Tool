@@ -664,7 +664,11 @@ impl NetworkWmiProvider {
             Win32::System::SystemInformation::{ComputerNameDnsDomain, GetComputerNameExW},
             core::PWSTR,
         };
-        if !request.item_ids.iter().any(|id| id.as_str() == "dns_domain") {
+        if !request
+            .item_ids
+            .iter()
+            .any(|id| id.as_str() == "dns_domain")
+        {
             return;
         }
         let mut buffer = [0u16; 256];
@@ -677,10 +681,12 @@ impl NetworkWmiProvider {
             )
         };
         let (value, error) = match result {
-            Ok(()) if len as usize <= buffer.len() => match String::from_utf16(&buffer[..len as usize]) {
-                Ok(s) => ((!s.is_empty()).then_some(TypedValue::String(s)), None),
-                Err(_) => (None, Some("DNSドメインの文字列形式が不正です".into())),
-            },
+            Ok(()) if len as usize <= buffer.len() => {
+                match String::from_utf16(&buffer[..len as usize]) {
+                    Ok(s) => ((!s.is_empty()).then_some(TypedValue::String(s)), None),
+                    Err(_) => (None, Some("DNSドメインの文字列形式が不正です".into())),
+                }
+            }
             Ok(()) => (None, Some("DNSドメインの長さが不正です".into())),
             Err(error) => (None, Some(format!("GetComputerNameExW: {}", error.code()))),
         };
@@ -699,7 +705,11 @@ impl NetworkWmiProvider {
         at: &str,
     ) {
         use wmi::WMIConnection;
-        if !request.item_ids.iter().any(|id| id.as_str() == "virtual_adapter_type") {
+        if !request
+            .item_ids
+            .iter()
+            .any(|id| id.as_str() == "virtual_adapter_type")
+        {
             return;
         }
         let result = (|| -> Result<Vec<CollectedItem>, String> {
