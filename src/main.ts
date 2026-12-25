@@ -22,6 +22,8 @@ const permissionGroups = [
   { key: "dhcp", label: "DHCPサーバー（IPv4）", items: ["dhcp_server_ipv4"] },
   { key: "routes", label: "ルート宛先・次ホップ", items: ["route_destination", "route_next_hop"] },
   { key: "proxy", label: "プロキシ接続先・除外先・PAC URL", items: ["proxy_winhttp_server", "proxy_winhttp_bypass", "proxy_user_server", "proxy_user_bypass", "proxy_pac_url"] },
+  { key: "adapter_guid", label: "NICのGUID", items: ["network_adapter_guid"] },
+  { key: "adapter_mac", label: "MACアドレス", items: ["network_adapter_mac"] },
 ];
 const groupForItem = new Map(permissionGroups.flatMap(group =>
   group.items.map(id => [id, group.key] as const)
