@@ -27,6 +27,7 @@ const ITEMS: &[&str] = &[
     "ipv6_address",
     "ipv6_prefix_length",
     "ipv6_scope_id",
+    "ipv6_address_type",
     "ipv6_dad_state",
     "ipv6_preferred_lifetime",
     "ipv6_valid_lifetime",
@@ -556,6 +557,7 @@ impl NetworkWmiProvider {
                     *id,
                     "ipv6_address"
                         | "ipv6_prefix_length"
+                        | "ipv6_address_type"
                         | "ipv6_scope_id"
                         | "ipv6_dad_state"
                         | "ipv6_preferred_lifetime"
@@ -613,9 +615,27 @@ impl NetworkWmiProvider {
                         };
                         Some(TypedValue::IpAddress(text))
                     }
-                    "ipv6_prefix_length" => Some(TypedValue::UInt64(u64::from(
-                        row.OnLinkPrefixLength,
-                    ))),
+                    "ipv6_prefix_length" => (row.OnLinkPrefixLength <= 128)
+                        .then(|| TypedValue::UInt64(u64::from(row.OnLinkPrefixLength))),
+                    "ipv6_address_type" => {
+                        let address = std::net::Ipv6Addr::from(unsafe {
+                            row.Address.Ipv6.sin6_addr
+                        });
+                        let kind = if address.is_loopback() {
+                            "loopback"
+                        } else if address.is_unspecified() {
+                            "unspecified"
+                        } else if address.is_unicast_link_local() {
+                            "link_local"
+                        } else if address.is_unique_local() {
+                            "unique_local"
+                        } else if address.is_ipv4_mapped() {
+                            "ipv4_mapped"
+                        } else {
+                            "other_unicast"
+                        };
+                        Some(TypedValue::String(kind.into()))
+                    }
                     "ipv6_scope_id" => Some(TypedValue::UInt64(u64::from(unsafe { row.ScopeId.Value }))),
                     "ipv6_dad_state" => Some(TypedValue::String(match row.DadState.0 {
                         0 => "invalid".into(),
