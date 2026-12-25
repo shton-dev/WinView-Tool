@@ -43,6 +43,10 @@ const ITEMS: &[&str] = &[
     "dns_server_address",
     "dns_suffix",
     "dns_registration_enabled",
+    "dns_domain",
+    "vpn_connection_state",
+    "vpn_profile_name",
+    "virtual_adapter_type",
     "dns_search_list",
     "dns_suffix_devolution",
     "interface_metric_ipv4",
@@ -126,6 +130,8 @@ mod windows_impl {
 mod configuration;
 #[cfg(target_os = "windows")]
 mod proxy;
+#[cfg(target_os = "windows")]
+mod vpn;
 #[cfg(target_os = "windows")]
 mod statistics;
 
@@ -646,6 +652,97 @@ impl NetworkWmiProvider {
     }
 
     #[cfg(target_os = "windows")]
+    fn collect_dns_domain(
+        items: &mut Vec<CollectedItem>,
+        request: &ProviderRequest,
+        provider: &ProviderId,
+        at: &str,
+    ) {
+        use windows::{
+            Win32::System::SystemInformation::{ComputerNameDnsDomain, GetComputerNameExW},
+            core::PWSTR,
+        };
+        if !request.item_ids.iter().any(|id| id.as_str() == "dns_domain") {
+            return;
+        }
+        let mut buffer = [0u16; 256];
+        let mut len = buffer.len() as u32;
+        let result = unsafe {
+            GetComputerNameExW(
+                ComputerNameDnsDomain,
+                Some(PWSTR(buffer.as_mut_ptr())),
+                &mut len,
+            )
+        };
+        let (value, error) = match result {
+            Ok(()) if len as usize <= buffer.len() => match String::from_utf16(&buffer[..len as usize]) {
+                Ok(s) => ((!s.is_empty()).then_some(TypedValue::String(s)), None),
+                Err(_) => (None, Some("DNSドメインの文字列形式が不正です".into())),
+            },
+            Ok(()) => (None, Some("DNSドメインの長さが不正です".into())),
+            Err(error) => (None, Some(format!("GetComputerNameExW: {}", error.code()))),
+        };
+        let mut item = Self::make_item("dns_domain", None, value, error.as_deref(), provider, at);
+        if let Some(error) = item.error.as_mut() {
+            error.domain = ErrorDomain::Win32;
+        }
+        items.push(item);
+    }
+
+    #[cfg(target_os = "windows")]
+    fn collect_virtual_type(
+        items: &mut Vec<CollectedItem>,
+        request: &ProviderRequest,
+        provider: &ProviderId,
+        at: &str,
+    ) {
+        use wmi::WMIConnection;
+        if !request.item_ids.iter().any(|id| id.as_str() == "virtual_adapter_type") {
+            return;
+        }
+        let result = (|| -> Result<Vec<CollectedItem>, String> {
+            let con = WMIConnection::with_namespace_path("ROOT\\StandardCimv2")
+                .map_err(|_| "NetAdapter CIMに接続できません".to_string())?;
+            let rows = con
+                .exec_query("SELECT InterfaceIndex, InterfaceType FROM MSFT_NetAdapter WHERE Virtual = TRUE".into())
+                .map_err(|_| "仮想NICを取得できません".to_string())?;
+            let mut result = Vec::new();
+            for row in rows {
+                let row = row.map_err(|_| "仮想NICを列挙できません".to_string())?;
+                let index = row
+                    .get_property("InterfaceIndex")
+                    .and_then(u32::try_from)
+                    .map_err(|_| "仮想NICのIndexを取得できません".to_string())?;
+                let kind = row.get_property("InterfaceType").and_then(u32::try_from);
+                let (value, error) = match kind {
+                    Ok(kind) => (Some(TypedValue::String(format!("if_type_{kind}"))), None),
+                    Err(_) => (None, Some("仮想NICのInterfaceTypeを取得できません")),
+                };
+                result.push(Self::make_item(
+                    "virtual_adapter_type",
+                    Some(InstanceId::new(format!("interface_{index}")).unwrap()),
+                    value,
+                    error,
+                    provider,
+                    at,
+                ));
+            }
+            Ok(result)
+        })();
+        match result {
+            Ok(rows) if !rows.is_empty() => items.extend(rows),
+            result => items.push(Self::make_item(
+                "virtual_adapter_type",
+                None,
+                None,
+                result.as_ref().err().map(String::as_str),
+                provider,
+                at,
+            )),
+        }
+    }
+
+    #[cfg(target_os = "windows")]
     fn collect_dns_global(
         items: &mut Vec<CollectedItem>,
         request: &ProviderRequest,
@@ -899,6 +996,9 @@ impl NetworkWmiProvider {
         }
         Self::collect_adapter_identifiers(&mut items, request, &provider, &at);
         Self::collect_dns_global(&mut items, request, &provider, &at);
+        Self::collect_dns_domain(&mut items, request, &provider, &at);
+        Self::collect_virtual_type(&mut items, request, &provider, &at);
+        vpn::collect(&mut items, request, &provider, &at);
         Self::collect_ipv6_details(&mut items, request, &provider, &at);
         statistics::collect(&mut items, request, &provider, &at);
 
