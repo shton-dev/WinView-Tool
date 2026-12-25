@@ -18,7 +18,7 @@ type CollectedItem = {
 const permissionGroups = [
   { key: "addresses", label: "このPCのIPv4・IPv6", items: ["ipv4_address", "ipv6_address"] },
   { key: "dns", label: "DNSサーバー", items: ["dns_server_address"] },
-  { key: "gateways", label: "ゲートウェイ", items: ["ipv4_gateway", "ipv6_gateway"] },
+  { key: "gateways", label: "ゲートウェイ", items: ["ipv4_gateway", "ipv6_gateway", "gateway_address"] },
   { key: "dhcp", label: "DHCPサーバー（IPv4）", items: ["dhcp_server_ipv4"] },
   { key: "routes", label: "ルート宛先・次ホップ", items: ["route_destination", "route_next_hop"] },
 ];
