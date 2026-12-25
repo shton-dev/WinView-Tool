@@ -60,6 +60,7 @@ impl Default for NetworkCollector {
                 "route_prefix_length",
                 "route_next_hop",
                 "route_interface_index",
+                "route_interface_luid",
                 "route_metric",
                 "route_protocol",
                 "route_origin",
