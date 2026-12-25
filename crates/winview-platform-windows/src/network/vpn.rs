@@ -2,13 +2,15 @@
 use super::NetworkWmiProvider;
 use windows::{
     Win32::NetworkManagement::Rras::{
-        RASCONNSTATUSW, RASCONNW, RASENTRYNAMEW, RASENTRYW, RASCS_Connected,
-        RASCS_Disconnected, RASET_Vpn, RasEnumConnectionsW, RasEnumEntriesW,
-        RasGetConnectStatusW, RasGetEntryPropertiesW,
+        RASCONNSTATUSW, RASCONNW, RASCS_Connected, RASCS_Disconnected, RASENTRYNAMEW, RASENTRYW,
+        RASET_Vpn, RasEnumConnectionsW, RasEnumEntriesW, RasGetConnectStatusW,
+        RasGetEntryPropertiesW,
     },
     core::PCWSTR,
 };
-use winview_core::{CollectedItem, ErrorDomain, InstanceId, ProviderId, ProviderRequest, TypedValue};
+use winview_core::{
+    CollectedItem, ErrorDomain, InstanceId, ProviderId, ProviderRequest, TypedValue,
+};
 
 const BUFFER_TOO_SMALL: u32 = 603;
 const MAX_BUFFER_BYTES: usize = 16 * 1024 * 1024;
@@ -144,9 +146,8 @@ pub(super) fn collect(
                 continue;
             }
             Err(error) => {
-                let mut item = NetworkWmiProvider::make_item(
-                    id, None, None, Some(&error), provider, at,
-                );
+                let mut item =
+                    NetworkWmiProvider::make_item(id, None, None, Some(&error), provider, at);
                 if let Some(error) = item.error.as_mut() {
                     error.domain = ErrorDomain::Win32;
                     error.code = "NETWORK_RAS_QUERY_FAILED".into();
