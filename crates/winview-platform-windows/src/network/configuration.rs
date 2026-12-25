@@ -115,9 +115,10 @@ fn parse_address(raw: &str) -> Option<(IpAddr, String)> {
 fn values(id: &str, raw: &Variant, mut emit: impl FnMut(&str, TypedValue)) -> Result<(), ()> {
     let value = match (id, raw) {
         ("network_adapter_mtu", Variant::UI4(mtu)) => TypedValue::UInt64(u64::from(*mtu)),
-        ("ipv4_dhcp_enabled" | "dhcp_enabled" | "dns_registration_enabled", Variant::Bool(enabled)) => {
-            TypedValue::Boolean(*enabled)
-        }
+        (
+            "ipv4_dhcp_enabled" | "dhcp_enabled" | "dns_registration_enabled",
+            Variant::Bool(enabled),
+        ) => TypedValue::Boolean(*enabled),
         ("dns_suffix", Variant::String(s)) => {
             if s.trim().is_empty() {
                 return Ok(());
@@ -206,9 +207,13 @@ mod tests {
     fn dns_registration_preserves_boolean_values() {
         for enabled in [true, false] {
             let mut result = Vec::new();
-            values("dns_registration_enabled", &Variant::Bool(enabled), |_, value| {
-                result.push(value);
-            })
+            values(
+                "dns_registration_enabled",
+                &Variant::Bool(enabled),
+                |_, value| {
+                    result.push(value);
+                },
+            )
             .unwrap();
             assert_eq!(result, vec![TypedValue::Boolean(enabled)]);
         }
