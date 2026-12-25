@@ -12,6 +12,7 @@ const ITEMS: &[&str] = &[
     "network_adapter_name",
     "network_adapter_description",
     "network_adapter_index",
+    "network_adapter_luid",
     "network_adapter_type",
     "network_adapter_status",
     "network_adapter_speed",
@@ -20,6 +21,7 @@ const ITEMS: &[&str] = &[
     "network_adapter_oper_status",
     "network_adapter_virtual",
     "ipv4_address",
+    "ipv4_apipa",
     "ipv4_prefix_length",
     "ipv4_subnet_mask",
     "ipv4_dhcp_enabled",
@@ -50,6 +52,10 @@ const ITEMS: &[&str] = &[
     "proxy_winhttp_enabled",
     "proxy_user_enabled",
     "proxy_auto_detect",
+    "gateway_family",
+    "gateway_interface_index",
+    "gateway_is_default",
+    "gateway_metric",
     "route_family",
     "route_destination",
     "route_prefix_length",
@@ -118,6 +124,7 @@ struct RouteSnapshot {
     family: &'static str,
     destination: Option<std::net::IpAddr>,
     is_default: bool,
+    has_gateway: bool,
     prefix_length: u8,
     next_hop: Option<std::net::IpAddr>,
     interface_index: u32,
@@ -191,11 +198,8 @@ mod route_api {
             let row = unsafe { first.add(index).read_unaligned() };
             let destination = unsafe { sockaddr_to_ip(&row.DestinationPrefix.Prefix) }
                 .ok_or_else(|| format!("ルート宛先のアドレスファミリーが不正です: {}", index))?;
-            let next_hop = if include_next_hop {
-                unsafe { sockaddr_to_ip(&row.NextHop) }
-            } else {
-                None
-            };
+            let next_hop = unsafe { sockaddr_to_ip(&row.NextHop) };
+            let has_gateway = next_hop.is_some_and(|ip| !ip.is_unspecified());
             let family = if destination.is_ipv4() {
                 "ipv4"
             } else {
@@ -210,7 +214,8 @@ mod route_api {
                 ),
                 destination: include_destination.then_some(destination),
                 prefix_length: row.DestinationPrefix.PrefixLength,
-                next_hop,
+                next_hop: if include_next_hop { next_hop } else { None },
+                has_gateway,
                 interface_index: row.InterfaceIndex,
                 interface_luid: unsafe { row.InterfaceLuid.Value },
                 metric: row.Metric,
@@ -436,6 +441,17 @@ impl NetworkWmiProvider {
                     "network_adapter_index" => adapter
                         .interface_index
                         .map(|value| TypedValue::UInt64(u64::from(value))),
+                    "network_adapter_luid" => adapter.interface_index.and_then(|index| {
+                        use windows::Win32::{
+                            Foundation::ERROR_SUCCESS,
+                            NetworkManagement::IpHelper::ConvertInterfaceIndexToLuid,
+                        };
+                        let mut luid = Default::default();
+                        let status = unsafe { ConvertInterfaceIndexToLuid(index, &mut luid) };
+                        (status == ERROR_SUCCESS).then(|| {
+                            TypedValue::String(format!("{:016X}", unsafe { luid.Value }))
+                        })
+                    }),
                     "network_adapter_type" => adapter.adapter_type.clone().map(TypedValue::String),
                     "network_adapter_status" | "network_adapter_oper_status" => adapter
                         .net_connection_status
@@ -750,7 +766,9 @@ impl NetworkWmiProvider {
         let route_requested = request
             .item_ids
             .iter()
-            .any(|item| item.as_str().starts_with("route_"));
+            .any(|item| {
+                item.as_str().starts_with("route_") || item.as_str().starts_with("gateway_")
+            });
         if route_requested {
             let requested = |id: &str| request.item_ids.iter().any(|item| item.as_str() == id);
             let (routes, route_error) = match route_api::collect_routes(
@@ -782,6 +800,29 @@ impl NetworkWmiProvider {
                     items.push(item);
                 }
             }
+            // ゲートウェイ情報は非ゼロのネクストホップを持つ経路単位で出力する。
+            let gateway_ids: Vec<_> = request
+                .item_ids
+                .iter()
+                .map(ItemId::as_str)
+                .filter(|id| id.starts_with("gateway_"))
+                .collect();
+            let interface_metrics = if requested("gateway_metric") {
+                interface_api::collect_interfaces().ok()
+            } else {
+                None
+            };
+            for &id in &gateway_ids {
+                if !routes.iter().any(|route| route.has_gateway) {
+                    let mut item =
+                        Self::make_item(id, None, None, route_error.as_deref(), &provider, &at);
+                    if let Some(error) = item.error.as_mut() {
+                        error.domain = ErrorDomain::Win32;
+                        error.code = "NETWORK_ROUTE_QUERY_FAILED".into();
+                    }
+                    items.push(item);
+                }
+            }
             let mut ordinals = std::collections::BTreeMap::<(String, u32), usize>::new();
             for route in &routes {
                 let key = (route.family.to_string(), route.interface_index);
@@ -792,6 +833,39 @@ impl NetworkWmiProvider {
                 ))
                 .expect("route instance id is valid");
                 *ordinal += 1;
+                if route.has_gateway {
+                    for &id in &gateway_ids {
+                        let value = match id {
+                            "gateway_family" => Some(TypedValue::String(route.family.into())),
+                            "gateway_interface_index" => {
+                                Some(TypedValue::UInt64(u64::from(route.interface_index)))
+                            }
+                            "gateway_is_default" => Some(TypedValue::Boolean(route.is_default)),
+                            "gateway_metric" => interface_metrics.as_ref().and_then(|rows| {
+                                rows.iter()
+                                    .find(|row| {
+                                        row.InterfaceIndex == route.interface_index
+                                            && row.Family.0
+                                                == if route.family == "ipv4" { 2 } else { 23 }
+                                    })
+                                    .map(|row| {
+                                        TypedValue::UInt64(
+                                            u64::from(route.metric) + u64::from(row.Metric),
+                                        )
+                                    })
+                            }),
+                            _ => return Err(ProviderError::Unsupported),
+                        };
+                        items.push(Self::make_item(
+                            id,
+                            Some(instance.clone()),
+                            value,
+                            None,
+                            &provider,
+                            &at,
+                        ));
+                    }
+                }
                 for requested in request
                     .item_ids
                     .iter()
