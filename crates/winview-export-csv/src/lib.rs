@@ -128,6 +128,8 @@ pub fn item_name(item_id: &str) -> &str {
         "gateway_is_default" => "ゲートウェイデフォルト経路判定",
         "gateway_interface_index" => "ゲートウェイIF Index",
         "gateway_family" => "ゲートウェイアドレスファミリー",
+        "gateway_address" => "ゲートウェイアドレス",
+        "gateway_interface_name" => "ゲートウェイIF名",
         "route_destination" => "経路宛先",
         "route_prefix_length" => "宛先プレフィックス長",
         "route_next_hop" => "次ホップ",
