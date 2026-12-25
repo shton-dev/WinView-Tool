@@ -49,6 +49,7 @@ impl Default for NetworkCollector {
                 "dns_search_list",
                 "dns_suffix_devolution",
                 "interface_metric_ipv4",
+                "interface_ipv6_enabled",
                 "interface_metric_ipv6",
                 "interface_forwarding",
                 "interface_weak_host_send",
