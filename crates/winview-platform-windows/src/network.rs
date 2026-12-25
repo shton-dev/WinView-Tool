@@ -412,7 +412,10 @@ mod interface_api {
 #[cfg(any(target_os = "windows", test))]
 fn is_adapter_item(id: &str) -> bool {
     id.starts_with("network_adapter_")
-        && !matches!(id, "network_adapter_mtu" | "network_adapter_guid" | "network_adapter_mac")
+        && !matches!(
+            id,
+            "network_adapter_mtu" | "network_adapter_guid" | "network_adapter_mac"
+        )
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -547,9 +550,8 @@ impl NetworkWmiProvider {
                         };
                         let mut luid = Default::default();
                         let status = unsafe { ConvertInterfaceIndexToLuid(index, &mut luid) };
-                        (status == ERROR_SUCCESS).then(|| {
-                            TypedValue::String(format!("{:016X}", unsafe { luid.Value }))
-                        })
+                        (status == ERROR_SUCCESS)
+                            .then(|| TypedValue::String(format!("{:016X}", unsafe { luid.Value })))
                     }),
                     "network_adapter_type" => adapter.adapter_type.clone().map(TypedValue::String),
                     "network_adapter_status" | "network_adapter_oper_status" => adapter
@@ -593,8 +595,8 @@ impl NetworkWmiProvider {
                 continue;
             }
             let result = (|| -> Result<Vec<CollectedItem>, String> {
-                let con = WMIConnection::new()
-                    .map_err(|_| "NIC識別情報に接続できません".to_string())?;
+                let con =
+                    WMIConnection::new().map_err(|_| "NIC識別情報に接続できません".to_string())?;
                 let rows = con
                     .exec_query(format!("SELECT Index, {column} FROM Win32_NetworkAdapter"))
                     .map_err(|_| "NIC識別情報を取得できません".to_string())?;
@@ -1040,20 +1042,17 @@ impl NetworkWmiProvider {
             }
         }
 
-        let interface_requested = request
-            .item_ids
-            .iter()
-            .any(|item| item.as_str().starts_with("interface_") && item.as_str() != "interface_ipv6_enabled");
+        let interface_requested = request.item_ids.iter().any(|item| {
+            item.as_str().starts_with("interface_") && item.as_str() != "interface_ipv6_enabled"
+        });
         if interface_requested {
             let (interfaces, interface_error) = match interface_api::collect_interfaces() {
                 Ok(rows) => (rows, None),
                 Err(error) => (Vec::new(), Some(error)),
             };
-            for requested in request
-                .item_ids
-                .iter()
-                .filter(|item| item.as_str().starts_with("interface_") && item.as_str() != "interface_ipv6_enabled")
-            {
+            for requested in request.item_ids.iter().filter(|item| {
+                item.as_str().starts_with("interface_") && item.as_str() != "interface_ipv6_enabled"
+            }) {
                 let id = requested.as_str();
                 let mut found = false;
                 for row in &interfaces {
@@ -1083,12 +1082,9 @@ impl NetworkWmiProvider {
             }
         }
 
-        let route_requested = request
-            .item_ids
-            .iter()
-            .any(|item| {
-                item.as_str().starts_with("route_") || item.as_str().starts_with("gateway_")
-            });
+        let route_requested = request.item_ids.iter().any(|item| {
+            item.as_str().starts_with("route_") || item.as_str().starts_with("gateway_")
+        });
         if route_requested {
             let requested = |id: &str| request.item_ids.iter().any(|item| item.as_str() == id);
             let (routes, route_error) = match route_api::collect_routes(
