@@ -32,6 +32,7 @@ impl Default for NetworkCollector {
                 "ipv6_address",
                 "ipv6_prefix_length",
                 "ipv6_scope_id",
+                "ipv6_address_type",
                 "ipv6_dad_state",
                 "ipv6_preferred_lifetime",
                 "ipv6_valid_lifetime",
