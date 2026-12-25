@@ -28,6 +28,7 @@ const ITEMS: &[&str] = &[
     "dhcp_lease_obtained",
     "dhcp_lease_expires",
     "dns_suffix",
+    "proxy_winhttp_enabled",
     "proxy_user_enabled",
     "proxy_auto_detect",
     "ipv6_prefix_length",
@@ -684,7 +685,8 @@ mod proxy_api {
     use windows::Win32::{
         Foundation::{GlobalFree, HGLOBAL},
         Networking::WinHttp::{
-            WINHTTP_CURRENT_USER_IE_PROXY_CONFIG, WinHttpGetIEProxyConfigForCurrentUser,
+            WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_CURRENT_USER_IE_PROXY_CONFIG, WINHTTP_PROXY_INFO,
+            WinHttpGetDefaultProxyConfiguration, WinHttpGetIEProxyConfigForCurrentUser,
         },
     };
 
@@ -705,6 +707,26 @@ mod proxy_api {
         }
     }
 
+    #[derive(Default)]
+    struct DefaultConfig(WINHTTP_PROXY_INFO);
+
+    impl Drop for DefaultConfig {
+        fn drop(&mut self) {
+            for value in [self.0.lpszProxy, self.0.lpszProxyBypass] {
+                if !value.is_null() {
+                    let _ = unsafe { GlobalFree(Some(HGLOBAL(value.0.cast()))) };
+                }
+            }
+        }
+    }
+
+    pub fn winhttp_enabled() -> Result<bool, String> {
+        let mut config = DefaultConfig::default();
+        unsafe { WinHttpGetDefaultProxyConfiguration(&mut config.0) }
+            .map_err(|error| format!("WinHTTP proxy query failed: {:?}", error.code()))?;
+        Ok(config.0.dwAccessType == WINHTTP_ACCESS_TYPE_NAMED_PROXY)
+    }
+
     pub fn flags() -> Result<(bool, bool), String> {
         let mut config = Config::default();
         unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut config.0) }
@@ -718,7 +740,10 @@ mod proxy_api {
 
 #[cfg(any(target_os = "windows", test))]
 fn is_proxy_item(id: &str) -> bool {
-    matches!(id, "proxy_user_enabled" | "proxy_auto_detect")
+    matches!(
+        id,
+        "proxy_winhttp_enabled" | "proxy_user_enabled" | "proxy_auto_detect"
+    )
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -835,20 +860,24 @@ impl NetworkWmiProvider {
             .iter()
             .any(|item| is_proxy_item(item.as_str()))
         {
-            let flags = proxy_api::flags();
             for requested in request
                 .item_ids
                 .iter()
                 .filter(|item| is_proxy_item(item.as_str()))
             {
                 let id = requested.as_str();
-                let value = flags.as_ref().ok().map(|&(manual, auto)| {
-                    TypedValue::Boolean(if id == "proxy_user_enabled" {
-                        manual
-                    } else {
-                        auto
+                let flags = if id == "proxy_winhttp_enabled" {
+                    proxy_api::winhttp_enabled()
+                } else {
+                    proxy_api::flags().map(|(manual, auto)| {
+                        if id == "proxy_user_enabled" {
+                            manual
+                        } else {
+                            auto
+                        }
                     })
-                });
+                };
+                let value = flags.as_ref().ok().copied().map(TypedValue::Boolean);
                 let mut item = Self::make_item(
                     id,
                     None,

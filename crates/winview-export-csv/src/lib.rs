@@ -123,6 +123,7 @@ fn item_name(item_id: &str) -> &str {
         "dns_registration_enabled" => "DNS動的登録有効",
         "ipv4_dhcp_server" => "IPv4 DHCPサーバー",
         "dhcp_server_ipv4" => "DHCPサーバー IPv4",
+        "proxy_winhttp_enabled" => "WinHTTPプロキシ有効",
         "proxy_user_enabled" => "ユーザープロキシ有効",
         "proxy_auto_detect" => "プロキシ自動検出有効",
         _ => item_id,
