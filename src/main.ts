@@ -92,6 +92,7 @@ app.innerHTML = `
             <option value="interface">インターフェース</option>
             <option value="statistics">通信統計</option>
             <option value="proxy">プロキシ</option>
+            <option value="vpn">VPN</option>
           </select>
           <input id="search" type="search" aria-label="結果を検索" placeholder="項目・値・インスタンスを検索" autocomplete="off" spellcheck="false">
           <select id="status-filter" aria-label="取得状態">
@@ -196,7 +197,8 @@ function matchesStatus(status: string): boolean {
 }
 
 function networkGroup(id: string): string {
-  if (id.startsWith("network_adapter_")) return "adapter";
+  if (id.startsWith("network_adapter_") || id.startsWith("virtual_adapter_")) return "adapter";
+  if (id.startsWith("vpn_")) return "vpn";
   if (id.startsWith("network_")) return "statistics";
   if (id.startsWith("route_")) return "route";
   if (id.startsWith("interface_")) return "interface";
