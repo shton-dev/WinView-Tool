@@ -88,6 +88,8 @@ fn item_name(item_id: &str) -> &str {
         "cpu_l3_cache" => "L3キャッシュ",
         "cpu_virtualization_supported" => "仮想化支援",
         "cpu_virtualization_enabled" => "Firmware仮想化設定",
+        "interface_metric_ipv4" => "IPv4インターフェースメトリック",
+        "interface_metric_ipv6" => "IPv6インターフェースメトリック",
         _ => item_id,
     }
 }

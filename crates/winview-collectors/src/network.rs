@@ -29,6 +29,8 @@ impl Default for NetworkCollector {
                 "ipv4_dhcp_enabled",
                 "dhcp_enabled",
                 "dns_suffix",
+                "interface_metric_ipv4",
+                "interface_metric_ipv6",
                 "route_family",
                 "route_destination",
                 "route_prefix_length",
@@ -144,6 +146,8 @@ mod tests {
             "network_adapter_mtu",
             "ipv4_prefix_length",
             "dhcp_enabled",
+            "interface_metric_ipv4",
+            "interface_metric_ipv6",
         ] {
             assert!(
                 collector

@@ -24,6 +24,8 @@ const ITEMS: &[&str] = &[
     "ipv4_dhcp_enabled",
     "dhcp_enabled",
     "dns_suffix",
+    "interface_metric_ipv4",
+    "interface_metric_ipv6",
     "route_family",
     "route_destination",
     "route_prefix_length",
@@ -185,6 +187,72 @@ mod route_api {
 }
 
 #[cfg(any(target_os = "windows", test))]
+fn interface_metric_item(family: u16) -> Option<&'static str> {
+    match family {
+        2 => Some("interface_metric_ipv4"),
+        23 => Some("interface_metric_ipv6"),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod interface_api {
+    use super::interface_metric_item;
+    use std::ptr;
+    use windows::Win32::{
+        Foundation::{ERROR_NOT_FOUND, ERROR_SUCCESS},
+        NetworkManagement::IpHelper::{
+            FreeMibTable, GetIpInterfaceTable, MIB_IPINTERFACE_ROW, MIB_IPINTERFACE_TABLE,
+        },
+        Networking::WinSock::AF_UNSPEC,
+    };
+
+    struct MibTable(*mut MIB_IPINTERFACE_TABLE);
+
+    impl Drop for MibTable {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    FreeMibTable(self.0.cast());
+                }
+            }
+        }
+    }
+
+    pub fn collect_metrics() -> Result<Vec<(&'static str, u32, u32)>, String> {
+        let mut raw = ptr::null_mut();
+        let result = unsafe { GetIpInterfaceTable(AF_UNSPEC, &mut raw) };
+        let table = MibTable(raw);
+        if result == ERROR_NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        if result != ERROR_SUCCESS {
+            return Err(format!("GetIpInterfaceTable failed: {result:?}"));
+        }
+        if table.0.is_null() {
+            return Ok(Vec::new());
+        }
+
+        let count = unsafe { (*table.0).NumEntries as usize };
+        let first = unsafe { ptr::addr_of!((*table.0).Table).cast::<MIB_IPINTERFACE_ROW>() };
+        let mut metrics = Vec::with_capacity(count);
+        for index in 0..count {
+            // API所有の可変長テーブル。MibTableが解放するまで読み取れる。
+            let row = unsafe { first.add(index).read_unaligned() };
+            if let Some(item) = interface_metric_item(row.Family.0) {
+                metrics.push((item, row.InterfaceIndex, row.Metric));
+            }
+        }
+        Ok(metrics)
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn is_adapter_item(id: &str) -> bool {
+    !id.starts_with("route_") && !id.starts_with("interface_metric_")
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn is_default_route(destination: std::net::IpAddr, prefix_length: u8) -> bool {
     prefix_length == 0 && destination.is_unspecified()
 }
@@ -287,7 +355,7 @@ impl NetworkWmiProvider {
         let adapter_requested = request
             .item_ids
             .iter()
-            .any(|item| !item.as_str().starts_with("route_"));
+            .any(|item| is_adapter_item(item.as_str()));
         let (adapters, configs, adapter_error, config_error) = if adapter_requested {
             match wmi::WMIConnection::new() {
                 Ok(connection) => {
@@ -318,7 +386,7 @@ impl NetworkWmiProvider {
         for requested in request
             .item_ids
             .iter()
-            .filter(|item| !item.as_str().starts_with("route_"))
+            .filter(|item| is_adapter_item(item.as_str()))
         {
             let id = requested.as_str();
             if id == "dns_suffix" {
@@ -421,6 +489,49 @@ impl NetworkWmiProvider {
                     &provider,
                     &at,
                 ));
+            }
+        }
+
+        let metric_requested = request
+            .item_ids
+            .iter()
+            .any(|item| item.as_str().starts_with("interface_metric_"));
+        if metric_requested {
+            let (metrics, metric_error) = match interface_api::collect_metrics() {
+                Ok(rows) => (rows, None),
+                Err(error) => (Vec::new(), Some(error)),
+            };
+            for requested in request
+                .item_ids
+                .iter()
+                .filter(|item| item.as_str().starts_with("interface_metric_"))
+            {
+                let id = requested.as_str();
+                let mut found = false;
+                for &(item, index, metric) in &metrics {
+                    if item != id {
+                        continue;
+                    }
+                    found = true;
+                    items.push(Self::make_item(
+                        id,
+                        Some(InstanceId::new(format!("interface_{index}")).unwrap()),
+                        Some(TypedValue::UInt64(u64::from(metric))),
+                        None,
+                        &provider,
+                        &at,
+                    ));
+                }
+                if !found {
+                    let mut item =
+                        Self::make_item(id, None, None, metric_error.as_deref(), &provider, &at);
+                    if let Some(error) = item.error.as_mut() {
+                        error.code = "NETWORK_INTERFACE_QUERY_FAILED".into();
+                        error.domain = ErrorDomain::Win32;
+                        error.message_key = "collection.interface_query_failed".into();
+                    }
+                    items.push(item);
+                }
             }
         }
 
@@ -590,6 +701,17 @@ mod tests {
         assert!(is_default_route("::".parse().unwrap(), 0));
         assert!(!is_default_route("192.168.0.0".parse().unwrap(), 24));
         assert!(!is_default_route("::".parse().unwrap(), 64));
+    }
+
+    #[test]
+    fn interface_metrics_are_separate_from_adapter_and_route_queries() {
+        assert_eq!(interface_metric_item(2), Some("interface_metric_ipv4"));
+        assert_eq!(interface_metric_item(23), Some("interface_metric_ipv6"));
+        assert_eq!(interface_metric_item(0), None);
+        assert!(!is_adapter_item("interface_metric_ipv4"));
+        assert!(!is_adapter_item("interface_metric_ipv6"));
+        assert!(!is_adapter_item("route_metric"));
+        assert!(is_adapter_item("network_adapter_name"));
     }
 
     #[test]
