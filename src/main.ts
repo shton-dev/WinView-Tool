@@ -137,6 +137,7 @@ const labels: Record<string, string> = {
   ipv4_dhcp_lease_start: "IPv4 DHCPリース取得日時", ipv4_dhcp_lease_end: "IPv4 DHCPリース有効期限",
   dhcp_lease_obtained: "DHCPリース取得日時", dhcp_lease_expires: "DHCPリース有効期限",
   interface_forwarding: "IP転送有効", interface_weak_host_send: "Weak Host送信有効", interface_weak_host_receive: "Weak Host受信有効", interface_router_discovery: "ルーター探索設定",
+  network_bytes_received: "受信バイト数", network_bytes_sent: "送信バイト数", network_unicast_received: "受信ユニキャスト数", network_unicast_sent: "送信ユニキャスト数", network_packets_received: "受信パケット数", network_packets_sent: "送信パケット数", network_in_errors: "受信エラー数", network_out_errors: "送信エラー数", network_in_discards: "受信破棄数", network_out_discards: "送信破棄数",
   route_family: "経路アドレスファミリー", route_destination: "経路宛先", route_prefix_length: "宛先プレフィックス長",
   route_next_hop: "次ホップ", route_interface_index: "経路インターフェースIndex", route_metric: "ルートメトリック",
   route_protocol: "ルートプロトコル", route_origin: "ルート由来", route_age: "経路経過時間",

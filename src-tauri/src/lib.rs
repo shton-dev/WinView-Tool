@@ -248,17 +248,21 @@ mod tests {
             CollectionLevel::Standard,
             CollectionLevel::Full,
         ] {
-            let denied = requested_items_for_category(&metadata, &category, level, true, false)
-                .unwrap();
-            let allowed = requested_items_for_category(&metadata, &category, level, false, true)
-                .unwrap();
+            let denied =
+                requested_items_for_category(&metadata, &category, level, true, false).unwrap();
+            let allowed =
+                requested_items_for_category(&metadata, &category, level, false, true).unwrap();
             for id in SENSITIVE_NETWORK_ADDRESSES {
                 assert!(!denied.iter().any(|item| item.as_str() == *id));
                 assert!(allowed.iter().any(|item| item.as_str() == *id));
             }
             assert!(!allowed.iter().any(|id| id.as_str() == "route_destination"));
             assert!(!allowed.iter().any(|id| id.as_str() == "route_next_hop"));
-            assert!(!allowed.iter().any(|id| id.as_str() == "network_adapter_mac"));
+            assert!(
+                !allowed
+                    .iter()
+                    .any(|id| id.as_str() == "network_adapter_mac")
+            );
         }
     }
 

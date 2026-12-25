@@ -40,6 +40,16 @@ const ITEMS: &[&str] = &[
     "interface_weak_host_send",
     "interface_weak_host_receive",
     "interface_router_discovery",
+    "network_bytes_received",
+    "network_bytes_sent",
+    "network_unicast_received",
+    "network_unicast_sent",
+    "network_packets_received",
+    "network_packets_sent",
+    "network_in_errors",
+    "network_out_errors",
+    "network_in_discards",
+    "network_out_discards",
     "route_family",
     "route_destination",
     "route_prefix_length",
@@ -371,8 +381,122 @@ fn address_values(id: &str, values: &[String]) -> Vec<(usize, TypedValue)> {
 }
 
 #[cfg(any(target_os = "windows", test))]
+const STAT_ITEMS: &[&str] = &[
+    "network_bytes_received",
+    "network_bytes_sent",
+    "network_unicast_received",
+    "network_unicast_sent",
+    "network_packets_received",
+    "network_packets_sent",
+    "network_in_errors",
+    "network_out_errors",
+    "network_in_discards",
+    "network_out_discards",
+];
+
+#[cfg(any(target_os = "windows", test))]
+struct InterfaceCounters {
+    index: u32,
+    in_octets: u64,
+    out_octets: u64,
+    in_unicast: u64,
+    out_unicast: u64,
+    in_non_unicast: u64,
+    out_non_unicast: u64,
+    in_errors: u64,
+    out_errors: u64,
+    in_discards: u64,
+    out_discards: u64,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl InterfaceCounters {
+    fn value(&self, id: &str) -> Option<TypedValue> {
+        let value = match id {
+            "network_bytes_received" => self.in_octets,
+            "network_bytes_sent" => self.out_octets,
+            "network_unicast_received" => self.in_unicast,
+            "network_unicast_sent" => self.out_unicast,
+            "network_packets_received" => self.in_unicast.checked_add(self.in_non_unicast)?,
+            "network_packets_sent" => self.out_unicast.checked_add(self.out_non_unicast)?,
+            "network_in_errors" => self.in_errors,
+            "network_out_errors" => self.out_errors,
+            "network_in_discards" => self.in_discards,
+            "network_out_discards" => self.out_discards,
+            _ => return None,
+        };
+        Some(TypedValue::UInt64(value))
+    }
+
+    fn instance(&self) -> InstanceId {
+        InstanceId::new(format!("interface_{}", self.index)).expect("interface instance id is valid")
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod statistics_api {
+    use super::InterfaceCounters;
+    use std::ptr;
+    use windows::Win32::{
+        Foundation::{ERROR_NOT_FOUND, ERROR_SUCCESS},
+        NetworkManagement::IpHelper::{
+            FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2,
+        },
+    };
+
+    struct MibTable(*mut MIB_IF_TABLE2);
+
+    impl Drop for MibTable {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { FreeMibTable(self.0.cast()) };
+            }
+        }
+    }
+
+    pub fn collect() -> Result<Vec<InterfaceCounters>, String> {
+        let mut raw = ptr::null_mut();
+        let result = unsafe { GetIfTable2(&mut raw) };
+        let table = MibTable(raw);
+        if result == ERROR_NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        if result != ERROR_SUCCESS {
+            return Err(format!("GetIfTable2 failed: {result:?}"));
+        }
+        if table.0.is_null() {
+            return Ok(Vec::new());
+        }
+        let count = unsafe { (*table.0).NumEntries as usize };
+        let first = unsafe { ptr::addr_of!((*table.0).Table).cast::<MIB_IF_ROW2>() };
+        let mut counters = Vec::with_capacity(count);
+        for index in 0..count {
+            // API所有メモリから統計カウンターとIndexのみ取り出す。
+            let row = unsafe { first.add(index).read_unaligned() };
+            counters.push(InterfaceCounters {
+                index: row.InterfaceIndex,
+                in_octets: row.InOctets,
+                out_octets: row.OutOctets,
+                in_unicast: row.InUcastPkts,
+                out_unicast: row.OutUcastPkts,
+                in_non_unicast: row.InNUcastPkts,
+                out_non_unicast: row.OutNUcastPkts,
+                in_errors: row.InErrors,
+                out_errors: row.OutErrors,
+                in_discards: row.InDiscards,
+                out_discards: row.OutDiscards,
+            });
+        }
+        Ok(counters)
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn is_adapter_item(id: &str) -> bool {
-    !id.starts_with("route_") && !id.starts_with("interface_") && !is_address_item(id)
+    !id.starts_with("route_")
+        && !id.starts_with("interface_")
+        && !is_address_item(id)
+        && !STAT_ITEMS.contains(&id)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -744,6 +868,44 @@ impl NetworkWmiProvider {
             }
         }
 
+        if request
+            .item_ids
+            .iter()
+            .any(|item| STAT_ITEMS.contains(&item.as_str()))
+        {
+            let (counters, query_error) = match statistics_api::collect() {
+                Ok(rows) => (rows, None),
+                Err(error) => (Vec::new(), Some(error)),
+            };
+            for requested in request
+                .item_ids
+                .iter()
+                .filter(|item| STAT_ITEMS.contains(&item.as_str()))
+            {
+                let id = requested.as_str();
+                if counters.is_empty() {
+                    let mut item =
+                        Self::make_item(id, None, None, query_error.as_deref(), &provider, &at);
+                    if let Some(error) = item.error.as_mut() {
+                        error.code = "NETWORK_STATISTICS_QUERY_FAILED".into();
+                        error.domain = ErrorDomain::Win32;
+                        error.message_key = "collection.statistics_query_failed".into();
+                    }
+                    items.push(item);
+                }
+                for counter in &counters {
+                    items.push(Self::make_item(
+                        id,
+                        Some(counter.instance()),
+                        counter.value(id),
+                        None,
+                        &provider,
+                        &at,
+                    ));
+                }
+            }
+        }
+
         let route_requested = request
             .item_ids
             .iter()
@@ -961,6 +1123,31 @@ mod tests {
         row.router_discovery = -1;
         assert_eq!(row.value("interface_router_discovery"), None);
         assert!(!is_adapter_item("interface_forwarding"));
+    }
+
+    #[test]
+    fn interface_counters_are_cumulative_and_checked() {
+        let mut row = InterfaceCounters {
+            index: 7,
+            in_octets: 100,
+            out_octets: 200,
+            in_unicast: 5,
+            out_unicast: 6,
+            in_non_unicast: 2,
+            out_non_unicast: 3,
+            in_errors: 1,
+            out_errors: 0,
+            in_discards: 2,
+            out_discards: 0,
+        };
+        for (id, expected) in STAT_ITEMS.iter().zip([100, 200, 5, 6, 7, 9, 1, 0, 2, 0]) {
+            assert_eq!(row.value(id), Some(TypedValue::UInt64(expected)));
+            assert!(!is_adapter_item(id));
+        }
+        assert_eq!(row.instance().as_str(), "interface_7");
+        row.in_unicast = u64::MAX;
+        assert_eq!(row.value("network_packets_received"), None);
+        assert_eq!(row.value("network_packets_sent"), Some(TypedValue::UInt64(9)));
     }
 
     #[test]

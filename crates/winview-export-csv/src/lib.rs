@@ -104,6 +104,16 @@ fn item_name(item_id: &str) -> &str {
         "interface_weak_host_send" => "Weak Host送信有効",
         "interface_weak_host_receive" => "Weak Host受信有効",
         "interface_router_discovery" => "ルーター探索設定",
+        "network_bytes_received" => "受信バイト数",
+        "network_bytes_sent" => "送信バイト数",
+        "network_unicast_received" => "受信ユニキャスト数",
+        "network_unicast_sent" => "送信ユニキャスト数",
+        "network_packets_received" => "受信パケット数",
+        "network_packets_sent" => "送信パケット数",
+        "network_in_errors" => "受信エラー数",
+        "network_out_errors" => "送信エラー数",
+        "network_in_discards" => "受信破棄数",
+        "network_out_discards" => "送信破棄数",
         _ => item_id,
     }
 }
