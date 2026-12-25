@@ -49,7 +49,8 @@ app.innerHTML = `
 
     <section id="network-sensitive-panel" class="network-sensitive-panel" hidden>
       <label><input id="include-sensitive-routes" type="checkbox"> ルート宛先・次ホップのIPアドレスも取得する</label>
-      <p>IPアドレスは社内ネットワーク構成などの機微情報です。チェックした場合のみ取得し、調査結果とCSVに含めます。チェックを解除するか別のカテゴリに切り替えると、取得済みのルートIPアドレスを破棄します。保存済みCSVは変更しません。</p>
+      <label><input id="include-sensitive-addresses" type="checkbox"> IPv4・IPv6アドレス、DNSサーバー、ゲートウェイのIPアドレスも取得する</label>
+      <p>IPアドレスは機微情報です。許可した種類だけ取得し、調査結果とCSVに含めます。チェック解除や別カテゴリへの切替時に該当情報を破棄します。保存済みCSVは変更しません。</p>
     </section>
 
     <section class="status-panel" aria-live="polite">
@@ -90,11 +91,15 @@ const exportButton = document.querySelector<HTMLButtonElement>("#export-button")
 const networkSensitivePanel = document.querySelector<HTMLElement>("#network-sensitive-panel");
 const includeSensitiveRoutes = document.querySelector<HTMLInputElement>("#include-sensitive-routes");
 
+const includeSensitiveAddresses = document.querySelector<HTMLInputElement>("#include-sensitive-addresses");
+
 let currentCategory = "pc";
 let currentLevel = "standard";
 let isCollecting = false;
 let isExporting = false;
 let routeConsentRevision = 0;
+let addressConsentRevision = 0;
+const sensitiveAddressIds = new Set(["ipv4_address", "ipv6_address", "ipv4_gateway", "ipv6_gateway", "dns_server_address", "gateway_address"]);
 const resultsByCategory = new Map<string, CollectedItem[]>();
 
 const categoryInfo: Record<string, { title: string; description: string }> = {
@@ -127,6 +132,10 @@ const labels: Record<string, string> = {
   network_adapter_virtual: "仮想アダプター", ipv4_prefix_length: "IPv4プレフィックス長",
   ipv4_subnet_mask: "IPv4サブネットマスク", ipv4_dhcp_enabled: "IPv4 DHCP有効",
   dhcp_enabled: "DHCP有効", dns_suffix: "DNSサフィックス",
+  ipv4_address: "IPv4アドレス", ipv6_address: "IPv6アドレス", ipv4_gateway: "IPv4ゲートウェイ", ipv6_gateway: "IPv6ゲートウェイ", dns_server_address: "DNSサーバー", gateway_address: "ゲートウェイアドレス",
+  interface_metric_ipv4: "IPv4インターフェースメトリック", interface_metric_ipv6: "IPv6インターフェースメトリック",
+  ipv4_dhcp_lease_start: "IPv4 DHCPリース取得日時", ipv4_dhcp_lease_end: "IPv4 DHCPリース有効期限",
+  dhcp_lease_obtained: "DHCPリース取得日時", dhcp_lease_expires: "DHCPリース有効期限",
   route_family: "経路アドレスファミリー", route_destination: "経路宛先", route_prefix_length: "宛先プレフィックス長",
   route_next_hop: "次ホップ", route_interface_index: "経路インターフェースIndex", route_metric: "ルートメトリック",
   route_protocol: "ルートプロトコル", route_origin: "ルート由来", route_age: "経路経過時間",
@@ -202,9 +211,25 @@ function revokeRouteConsent(): void {
   updateExportButton();
 }
 
+function withoutSensitiveAddresses(items: CollectedItem[]): CollectedItem[] {
+  return items.filter(item => !sensitiveAddressIds.has(item.item_id));
+}
+
+function revokeAddressConsent(): void {
+  addressConsentRevision += 1;
+  if (includeSensitiveAddresses) includeSensitiveAddresses.checked = false;
+  const stored = resultsByCategory.get("network");
+  if (stored) resultsByCategory.set("network", withoutSensitiveAddresses(stored));
+  if (currentCategory === "network") renderResults(resultsByCategory.get("network") ?? []);
+  updateExportButton();
+}
+
 function setCategory(category: string): void {
   if (isExporting || !Object.hasOwn(categoryInfo, category)) return;
-  if (category !== "network" && currentCategory === "network") revokeRouteConsent();
+  if (category !== "network" && currentCategory === "network") {
+    revokeRouteConsent();
+    revokeAddressConsent();
+  }
   currentCategory = category;
   const info = categoryInfo[category];
   if (title) title.textContent = info.title;
@@ -230,15 +255,21 @@ async function collect(): Promise<void> {
   currentLevel = levelSelect?.value ?? "standard";
   const requestedLevel = currentLevel;
   const consentRevision = routeConsentRevision;
+  const addressRevision = addressConsentRevision;
+  const addressConsent = requestedCategory === "network" && includeSensitiveAddresses?.checked === true;
   const routeConsent = requestedCategory === "network" && includeSensitiveRoutes?.checked === true;
   try {
     const items = await invoke<CollectedItem[]>("collect_category", {
       categoryId: requestedCategory,
       collectionLevel: requestedLevel,
       includeSensitiveRoutes: routeConsent,
+      includeSensitiveAddresses: addressConsent,
     });
-    const retained = requestedCategory === "network" && (!routeConsent || consentRevision !== routeConsentRevision)
+    let retained = requestedCategory === "network" && (!routeConsent || consentRevision !== routeConsentRevision)
       ? withoutSensitiveRoutes(items) : items;
+    if (requestedCategory === "network" && (!addressConsent || addressRevision !== addressConsentRevision)) {
+      retained = withoutSensitiveAddresses(retained);
+    }
     resultsByCategory.set(requestedCategory, retained);
     if (currentCategory === requestedCategory) renderResults(retained);
     updateExportButton();
@@ -260,6 +291,7 @@ async function collect(): Promise<void> {
 function updateExportButton(): void {
   if (button) button.disabled = isCollecting || isExporting;
   if (includeSensitiveRoutes) includeSensitiveRoutes.disabled = isExporting;
+  if (includeSensitiveAddresses) includeSensitiveAddresses.disabled = isExporting;
   for (const tab of tabs) tab.disabled = isExporting;
   if (exportButton) {
     const hasItems = [...resultsByCategory.values()].some(items => items.length > 0);
@@ -302,6 +334,9 @@ for (const tab of tabs) {
 }
 includeSensitiveRoutes?.addEventListener("change", () => {
   if (!includeSensitiveRoutes.checked) revokeRouteConsent();
+});
+includeSensitiveAddresses?.addEventListener("change", () => {
+  if (!includeSensitiveAddresses.checked) revokeAddressConsent();
 });
 button?.addEventListener("click", () => void collect());
 exportButton?.addEventListener("click", () => void exportResults());
