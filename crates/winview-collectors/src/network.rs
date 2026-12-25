@@ -62,6 +62,8 @@ impl Default for NetworkCollector {
                 "gateway_is_default",
                 "gateway_interface_index",
                 "gateway_family",
+                "gateway_address",
+                "gateway_interface_name",
                 "route_destination",
                 "route_prefix_length",
                 "route_next_hop",
