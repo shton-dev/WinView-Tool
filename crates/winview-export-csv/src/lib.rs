@@ -153,6 +153,7 @@ pub fn item_name(item_id: &str) -> &str {
         "network_in_discards" => "受信破棄数",
         "network_out_discards" => "送信破棄数",
         "interface_metric_ipv4" => "IPv4インターフェースメトリック",
+        "interface_ipv6_enabled" => "IPv6有効",
         "interface_metric_ipv6" => "IPv6インターフェースメトリック",
         "interface_forwarding" => "IP転送",
         "interface_weak_host_send" => "Weak Host 送信",
