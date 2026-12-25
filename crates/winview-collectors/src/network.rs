@@ -39,6 +39,8 @@ impl Default for NetworkCollector {
                 "dns_server_address",
                 "dns_suffix",
                 "dns_registration_enabled",
+                "dns_search_list",
+                "dns_suffix_devolution",
                 "interface_metric_ipv4",
                 "interface_metric_ipv6",
                 "interface_forwarding",
