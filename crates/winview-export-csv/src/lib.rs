@@ -126,6 +126,7 @@ pub fn item_name(item_id: &str) -> &str {
         "route_prefix_length" => "宛先プレフィックス長",
         "route_next_hop" => "次ホップ",
         "route_interface_index" => "経路インターフェースIndex",
+        "route_interface_luid" => "ルート Interface LUID",
         "route_metric" => "ルートメトリック",
         "route_protocol" => "ルートプロトコル",
         "route_origin" => "ルート由来",
