@@ -92,6 +92,8 @@ pub fn item_name(item_id: &str) -> &str {
         "network_adapter_name" => "ネットワークアダプター名",
         "network_adapter_description" => "ネットワークアダプター説明",
         "network_adapter_index" => "インターフェースIndex",
+        "network_adapter_guid" => "アダプターGUID",
+        "network_adapter_mac" => "MACアドレス",
         "network_adapter_luid" => "NIC Interface LUID",
         "network_adapter_type" => "アダプター種別",
         "network_adapter_status" => "接続状態",
