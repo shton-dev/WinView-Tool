@@ -13,7 +13,7 @@ pub(super) fn column(id: &str) -> Option<&'static str> {
         "dhcp_server_ipv4" => "DHCPServer",
         "dhcp_lease_obtained" => "DHCPLeaseObtained",
         "dhcp_lease_expires" => "DHCPLeaseExpires",
-        "ipv4_address" | "ipv6_address" => "IPAddress",
+        "ipv4_address" | "ipv6_address" | "ipv4_apipa" => "IPAddress",
         "ipv4_subnet_mask" | "ipv4_prefix_length" | "ipv6_prefix_length" => "IPSubnet",
         "ipv4_gateway" | "ipv6_gateway" => "DefaultIPGateway",
         "dns_suffix" => "DNSDomain",
@@ -162,6 +162,13 @@ fn values(id: &str, raw: &Variant, mut emit: impl FnMut(&str, TypedValue)) -> Re
 // 同じ配列位置のIPAddressとIPSubnetを関連付け、他ファミリーの値は読み飛ばす。
 fn array_value(id: &str, text: &str) -> Result<Option<(&'static str, TypedValue)>, ()> {
     let (kind, value) = match id {
+        "ipv4_apipa" => {
+            let (ip, _) = parse_address(text).ok_or(())?;
+            match ip {
+                IpAddr::V4(address) => ("ip", TypedValue::Boolean(address.is_link_local())),
+                IpAddr::V6(_) => return Ok(None),
+            }
+        }
         "ipv4_address" | "ipv6_address" | "dns_server_address" | "ipv4_gateway"
         | "ipv6_gateway" => {
             let (ip, address) = parse_address(text).ok_or(())?;
@@ -252,6 +259,20 @@ mod tests {
         .unwrap();
         assert_eq!(address_ids, vec!["_ip_2".to_string()]);
         assert_eq!(address_ids, prefix_ids);
+    }
+
+    #[test]
+    fn apipa_classifies_ipv4_link_local_only() {
+        assert_eq!(
+            array_value("ipv4_apipa", "169.254.10.20").unwrap(),
+            Some(("ip", TypedValue::Boolean(true)))
+        );
+        assert_eq!(
+            array_value("ipv4_apipa", "192.0.2.1").unwrap(),
+            Some(("ip", TypedValue::Boolean(false)))
+        );
+        assert_eq!(array_value("ipv4_apipa", "fe80::1").unwrap(), None);
+        assert!(array_value("ipv4_apipa", "invalid").is_err());
     }
 
     #[test]
