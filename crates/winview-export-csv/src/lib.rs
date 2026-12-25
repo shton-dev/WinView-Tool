@@ -114,6 +114,8 @@ pub fn item_name(item_id: &str) -> &str {
         "dns_server_address" => "DNSサーバーアドレス",
         "dns_suffix" => "DNSサフィックス",
         "dns_registration_enabled" => "DNS登録有効",
+        "dns_search_list" => "DNS検索リスト",
+        "dns_suffix_devolution" => "DNSサフィックスデボリューション",
         "route_family" => "経路アドレスファミリー",
         "route_destination" => "経路宛先",
         "route_prefix_length" => "宛先プレフィックス長",
