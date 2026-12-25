@@ -34,6 +34,8 @@ const ITEMS: &[&str] = &[
     "dns_server_address",
     "dns_suffix",
     "dns_registration_enabled",
+    "dns_search_list",
+    "dns_suffix_devolution",
     "interface_metric_ipv4",
     "interface_metric_ipv6",
     "interface_forwarding",
@@ -452,6 +454,80 @@ impl NetworkWmiProvider {
     }
 
     #[cfg(target_os = "windows")]
+    fn collect_dns_global(
+        items: &mut Vec<CollectedItem>,
+        request: &ProviderRequest,
+        provider: &ProviderId,
+        at: &str,
+    ) {
+        use wmi::{Variant, WMIConnection};
+
+        for (id, column) in [
+            ("dns_search_list", "SuffixSearchList"),
+            ("dns_suffix_devolution", "UseDevolution"),
+        ] {
+            if !request.item_ids.iter().any(|item| item.as_str() == id) {
+                continue;
+            }
+            let result = (|| -> Result<Vec<TypedValue>, String> {
+                let connection = WMIConnection::with_namespace_path("ROOT\\StandardCimv2")
+                    .map_err(|_| "DNS設定に接続できません".to_string())?;
+                let rows = connection
+                    .exec_query(format!("SELECT {column} FROM MSFT_DNSClientGlobalSetting"))
+                    .map_err(|_| "DNS設定を取得できません".to_string())?;
+                let mut values = Vec::new();
+                for row in rows {
+                    let row = row.map_err(|_| "DNS設定を列挙できません".to_string())?;
+                    let raw = row
+                        .get_property(column)
+                        .map_err(|_| "DNS設定の列を取得できません".to_string())?;
+                    match (id, raw) {
+                        (_, Variant::Null | Variant::Empty) => {}
+                        ("dns_search_list", Variant::Array(entries)) => {
+                            for entry in entries {
+                                let Variant::String(suffix) = entry else {
+                                    return Err("DNS検索リストの形式が不正です".into());
+                                };
+                                if !suffix.trim().is_empty() {
+                                    values.push(TypedValue::String(suffix));
+                                }
+                            }
+                        }
+                        ("dns_suffix_devolution", Variant::Bool(enabled)) => {
+                            values.push(TypedValue::Boolean(enabled));
+                        }
+                        _ => return Err("DNS設定の形式が不正です".into()),
+                    }
+                }
+                if id == "dns_suffix_devolution" && values.len() > 1 {
+                    return Err("DNS設定が複数返されました".into());
+                }
+                Ok(values)
+            })();
+            match result {
+                Ok(values) if !values.is_empty() => {
+                    for (index, value) in values.into_iter().enumerate() {
+                        let instance = if id == "dns_search_list" {
+                            Some(InstanceId::new(format!("system_dns_{}", index + 1)).unwrap())
+                        } else {
+                            None
+                        };
+                        items.push(Self::make_item(id, instance, Some(value), None, provider, at));
+                    }
+                }
+                result => items.push(Self::make_item(
+                    id,
+                    None,
+                    None,
+                    result.as_ref().err().map(String::as_str),
+                    provider,
+                    at,
+                )),
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
     fn collect_windows(
         &self,
         request: &ProviderRequest,
@@ -484,6 +560,7 @@ impl NetworkWmiProvider {
                 configuration::collect(&mut items, &config_ids, connection, &provider, &at);
             }
         }
+        Self::collect_dns_global(&mut items, request, &provider, &at);
         statistics::collect(&mut items, request, &provider, &at);
 
         proxy::collect(&mut items, request, &provider, &at);
