@@ -155,7 +155,10 @@ mod route_api {
         }
     }
 
-    pub fn collect_routes(include_destination: bool, include_next_hop: bool) -> Result<Vec<RouteSnapshot>, String> {
+    pub fn collect_routes(
+        include_destination: bool,
+        include_next_hop: bool,
+    ) -> Result<Vec<RouteSnapshot>, String> {
         let mut raw_table: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
         let result = unsafe { GetIpForwardTable2(ADDRESS_FAMILY(0), &mut raw_table) };
         let table = MibTable(raw_table);
@@ -191,7 +194,10 @@ mod route_api {
             routes.push(RouteSnapshot {
                 family,
                 // 宛先はデフォルト経路の判定に使用し、許可時のみ保持する。
-                is_default: super::is_default_route(destination, row.DestinationPrefix.PrefixLength),
+                is_default: super::is_default_route(
+                    destination,
+                    row.DestinationPrefix.PrefixLength,
+                ),
                 destination: include_destination.then_some(destination),
                 prefix_length: row.DestinationPrefix.PrefixLength,
                 next_hop,
@@ -530,7 +536,10 @@ impl NetworkWmiProvider {
             .any(|item| item.as_str().starts_with("route_"));
         if route_requested {
             let requested = |id: &str| request.item_ids.iter().any(|item| item.as_str() == id);
-            let (routes, route_error) = match route_api::collect_routes(requested("route_destination"), requested("route_next_hop")) {
+            let (routes, route_error) = match route_api::collect_routes(
+                requested("route_destination"),
+                requested("route_next_hop"),
+            ) {
                 Ok(rows) => (rows, None),
                 Err(error) => (Vec::new(), Some(error)),
             };
@@ -574,13 +583,15 @@ impl NetworkWmiProvider {
                     let id = requested.as_str();
                     let value = match id {
                         "route_family" => Some(TypedValue::String(route.family.into())),
-                        "route_destination" => {
-                            route.destination.map(|ip| TypedValue::IpAddress(ip.to_string()))
-                        }
+                        "route_destination" => route
+                            .destination
+                            .map(|ip| TypedValue::IpAddress(ip.to_string())),
                         "route_prefix_length" => {
                             Some(TypedValue::UInt64(u64::from(route.prefix_length)))
                         }
-                        "route_next_hop" => route.next_hop.map(|ip| TypedValue::IpAddress(ip.to_string())),
+                        "route_next_hop" => route
+                            .next_hop
+                            .map(|ip| TypedValue::IpAddress(ip.to_string())),
                         "route_interface_index" => {
                             Some(TypedValue::UInt64(u64::from(route.interface_index)))
                         }
