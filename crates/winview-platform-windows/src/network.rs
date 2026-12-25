@@ -26,6 +26,10 @@ const ITEMS: &[&str] = &[
     "ipv4_gateway",
     "ipv6_address",
     "ipv6_prefix_length",
+    "ipv6_scope_id",
+    "ipv6_dad_state",
+    "ipv6_preferred_lifetime",
+    "ipv6_valid_lifetime",
     "ipv6_gateway",
     "dhcp_enabled",
     "dhcp_server_ipv4",
@@ -528,6 +532,91 @@ impl NetworkWmiProvider {
     }
 
     #[cfg(target_os = "windows")]
+    fn collect_ipv6_details(
+        items: &mut Vec<CollectedItem>,
+        request: &ProviderRequest,
+        provider: &ProviderId,
+        at: &str,
+    ) {
+        use windows::Win32::{
+            Foundation::{ERROR_NOT_FOUND, ERROR_SUCCESS},
+            NetworkManagement::IpHelper::{
+                FreeMibTable, GetUnicastIpAddressTable, MIB_UNICASTIPADDRESS_ROW,
+                MIB_UNICASTIPADDRESS_TABLE,
+            },
+            Networking::WinSock::AF_INET6,
+        };
+
+        let ids: Vec<_> = request
+            .item_ids
+            .iter()
+            .map(ItemId::as_str)
+            .filter(|id| matches!(*id, "ipv6_scope_id" | "ipv6_dad_state" | "ipv6_preferred_lifetime" | "ipv6_valid_lifetime"))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        struct Table(*mut MIB_UNICASTIPADDRESS_TABLE);
+        impl Drop for Table {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe { FreeMibTable(self.0.cast()) };
+                }
+            }
+        }
+        let mut raw = std::ptr::null_mut();
+        let status = unsafe { GetUnicastIpAddressTable(AF_INET6, &mut raw) };
+        let table = Table(raw);
+        if status != ERROR_SUCCESS || table.0.is_null() {
+            let error = (status != ERROR_SUCCESS && status != ERROR_NOT_FOUND)
+                .then(|| format!("GetUnicastIpAddressTable failed: {status:?}"));
+            for id in ids {
+                let mut item = Self::make_item(id, None, None, error.as_deref(), provider, at);
+                if let Some(detail) = item.error.as_mut() {
+                    detail.domain = ErrorDomain::Win32;
+                }
+                items.push(item);
+            }
+            return;
+        }
+        let count = unsafe { (*table.0).NumEntries as usize };
+        let first = unsafe {
+            std::ptr::addr_of!((*table.0).Table).cast::<MIB_UNICASTIPADDRESS_ROW>()
+        };
+        let mut ordinals = std::collections::BTreeMap::<u32, usize>::new();
+        for index in 0..count {
+            let row = unsafe { first.add(index).read_unaligned() };
+            let ordinal = ordinals.entry(row.InterfaceIndex).or_default();
+            *ordinal += 1;
+            let instance = InstanceId::new(format!("interface_{}_ipv6_{}", row.InterfaceIndex, ordinal)).unwrap();
+            for &id in &ids {
+                let value = match id {
+                    "ipv6_scope_id" => Some(TypedValue::UInt64(u64::from(unsafe { row.ScopeId.Value }))),
+                    "ipv6_dad_state" => Some(TypedValue::String(match row.DadState.0 {
+                        0 => "invalid".into(),
+                        1 => "tentative".into(),
+                        2 => "duplicate".into(),
+                        3 => "deprecated".into(),
+                        4 => "preferred".into(),
+                        other => format!("unknown ({other})"),
+                    })),
+                    "ipv6_preferred_lifetime" => (row.PreferredLifetime != u32::MAX)
+                        .then(|| TypedValue::DurationMs(u64::from(row.PreferredLifetime) * 1000)),
+                    "ipv6_valid_lifetime" => (row.ValidLifetime != u32::MAX)
+                        .then(|| TypedValue::DurationMs(u64::from(row.ValidLifetime) * 1000)),
+                    _ => None,
+                };
+                items.push(Self::make_item(id, Some(instance.clone()), value, None, provider, at));
+            }
+        }
+        if count == 0 {
+            for id in ids {
+                items.push(Self::make_item(id, None, None, None, provider, at));
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
     fn collect_windows(
         &self,
         request: &ProviderRequest,
@@ -561,6 +650,7 @@ impl NetworkWmiProvider {
             }
         }
         Self::collect_dns_global(&mut items, request, &provider, &at);
+        Self::collect_ipv6_details(&mut items, request, &provider, &at);
         statistics::collect(&mut items, request, &provider, &at);
 
         proxy::collect(&mut items, request, &provider, &at);
