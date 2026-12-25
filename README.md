@@ -96,7 +96,7 @@ PCView の操作感を参考に、カテゴリごとに情報を確認できる�
 
 開発中の実装状況・完成度・検証状況は [開発進捗・実装状況一覧](docs/開発進捗・実装状況一覧.md) を参照してください。
 
-設計書は [docs/architecture](docs/architecture/) と [docs/data](docs/data/) を参照してください。VPN・IPv6詳細属性・DNS登録設定の次期拡張は [Network拡張設計](docs/architecture/Network拡張・VPN%20IPv6%20DNS登録設定実装設計.md) を参照してください。
+設計書は [docs/architecture](docs/architecture/) と [docs/data](docs/data/) を参照してください。VPN・IPv6詳細属性・DNS登録設定の次期拡張は [Network拡張設計](docs/architecture/Network拡張・VPN%20IPv6%20DNS登録設定実装設計.md)、設計項目と実装済み項目の差分は [Network取得項目・実装差分監査](docs/architecture/Network取得項目・実装差分監査.md) を参照してください。
 
 ## 調査と保存の操作
 
