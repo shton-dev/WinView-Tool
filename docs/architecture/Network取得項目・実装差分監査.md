@@ -9,9 +9,9 @@
 
 | 区分 | 件数 |
 |---|---:|
-| 項目マスターのNetwork項目 | 95 |
+| 項目マスターのNetwork項目 | 92 |
 | Network Provider / Collectorの登録項目 | 55 |
-| 未対応項目 | 40 |
+| 未対応項目 | 37 |
 
 この集計は項目IDの静的照合であり、実機で値が取得できる割合やテスト成功率ではない。登録済み55項目も、Windows実機での取得成功を保証しない。
 
@@ -25,16 +25,13 @@
 - Route：`route_family`、`route_destination`、`route_prefix_length`、`route_next_hop`、`route_interface_index`、`route_metric`、`route_protocol`、`route_origin`、`route_age`、`route_valid_lifetime`、`route_preferred_lifetime`、`route_is_default`
 - 統計：`network_bytes_received`、`network_bytes_sent`、`network_unicast_received`、`network_unicast_sent`、`network_packets_received`、`network_packets_sent`、`network_in_errors`、`network_out_errors`、`network_in_discards`、`network_out_discards`
 
-## 3. 未対応項目（40）
+## 3. 未対応項目（37）
 
 ### NIC・IPv4 / IPv6
 
 - `network_adapter_guid`
 - `network_adapter_luid`
 - `network_adapter_mac`
-- `ipv4_dhcp_server`
-- `ipv4_dhcp_lease_start`
-- `ipv4_dhcp_lease_end`
 - `ipv4_apipa`
 - `ipv6_scope_id`
 - `ipv6_address_type`
@@ -79,17 +76,9 @@
 - `vpn_connection_state`
 - `virtual_adapter_type`
 
-## 4. 項目IDの不整合・統合候補
+## 4. DHCP項目IDの統合
 
-マスターと現行実装で意味が近いがIDが異なる項目がある。自動的なID変更は行わず、互換性とCSV列名を含めて正式決定する。
-
-| マスターID | 現行実装ID | 対応方針 |
-|---|---|---|
-| `ipv4_dhcp_server` | `dhcp_server_ipv4` | マスターを正とするか、既存IDを維持して別名対応するか決定 |
-| `ipv4_dhcp_lease_start` | `dhcp_lease_obtained` | 開始時刻と取得時刻の意味を確認して統合 |
-| `ipv4_dhcp_lease_end` | `dhcp_lease_expires` | 終了時刻と期限の意味を確認して統合 |
-
-特にSensitive項目は、ID統合時に同意チェック・取得許可・CSV出力許可の全経路を同時に更新する。IDの単純な文字列置換だけで完了扱いにしない。
+項目マスターの重複3項目を廃止し、既存ID `dhcp_server_ipv4`、`dhcp_lease_obtained`、`dhcp_lease_expires` を正式IDとして維持した。Sensitive分類・同意要件・既存CSV IDは変更しない。リース日時の実機検証は未実施。
 
 ## 5. 実装上の注意
 
@@ -102,7 +91,7 @@
 
 ## 6. 推奨実装順序
 
-1. ID不整合3組の正式な互換方針を決定し、項目マスターとCSV名を固定する。
+1. DHCP重複3組の項目マスター統合（完了）。
 2. IPv6詳細属性をIP Helperで実装する（Scope ID、DAD状態、アドレス種別、一時アドレス、Preferred / Valid Lifetime）。
 3. DNS検索リスト・サフィックスデボリューション・DNS登録設定を読み取り専用で実装する。
 4. VPNプロファイル・接続状態・アダプター情報を読み取り専用で実装する。
@@ -114,10 +103,10 @@
 
 ## 7. 完了条件
 
-- マスターの95項目すべてについて、実装・非対応・廃止のいずれかが明示されている。
+- マスターの92項目すべてについて、実装・非対応・廃止のいずれかが明示されている。
 - 実装済み項目はProvider / Collector / metadata / UI / CSVのID・型・Sensitivityが一致する。
 - 未実装項目を実装済みと表示しない。
 - Sensitive項目は取得時とCSV保存時に同意を再検証する。
 - 単体テスト・Windows CI・実機検証の結果を別々に記録する。
 
-**監査結論：現時点ではNetworkは55 / 95項目がCollector・Providerに登録済み。残り40項目は未対応であり、登録済み55項目についてもWindows実機検証は別途必要。**
+**監査結論：現時点ではNetworkは55 / 92項目がCollector・Providerに登録済み。残り37項目は未対応であり、登録済み55項目についてもWindows実機検証は別途必要。**
