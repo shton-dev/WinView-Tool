@@ -709,7 +709,10 @@ mod proxy_api {
         let mut config = Config::default();
         unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut config.0) }
             .map_err(|error| format!("Proxy configuration query failed: {:?}", error.code()))?;
-        Ok((!config.0.lpszProxy.is_null(), config.0.fAutoDetect.as_bool()))
+        Ok((
+            !config.0.lpszProxy.is_null(),
+            config.0.fAutoDetect.as_bool(),
+        ))
     }
 }
 
