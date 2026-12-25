@@ -685,8 +685,9 @@ mod proxy_api {
     use windows::Win32::{
         Foundation::{GlobalFree, HGLOBAL},
         Networking::WinHttp::{
-            WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_CURRENT_USER_IE_PROXY_CONFIG, WINHTTP_PROXY_INFO,
-            WinHttpGetDefaultProxyConfiguration, WinHttpGetIEProxyConfigForCurrentUser,
+            WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_CURRENT_USER_IE_PROXY_CONFIG,
+            WINHTTP_PROXY_INFO, WinHttpGetDefaultProxyConfiguration,
+            WinHttpGetIEProxyConfigForCurrentUser,
         },
     };
 
