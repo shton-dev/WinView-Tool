@@ -90,6 +90,10 @@ fn item_name(item_id: &str) -> &str {
         "cpu_virtualization_enabled" => "Firmware仮想化設定",
         "interface_metric_ipv4" => "IPv4インターフェースメトリック",
         "interface_metric_ipv6" => "IPv6インターフェースメトリック",
+        "ipv4_dhcp_lease_start" => "IPv4 DHCPリース取得日時",
+        "ipv4_dhcp_lease_end" => "IPv4 DHCPリース有効期限",
+        "dhcp_lease_obtained" => "DHCPリース取得日時",
+        "dhcp_lease_expires" => "DHCPリース有効期限",
         _ => item_id,
     }
 }

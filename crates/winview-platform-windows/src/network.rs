@@ -23,6 +23,10 @@ const ITEMS: &[&str] = &[
     "ipv4_subnet_mask",
     "ipv4_dhcp_enabled",
     "dhcp_enabled",
+    "ipv4_dhcp_lease_start",
+    "ipv4_dhcp_lease_end",
+    "dhcp_lease_obtained",
+    "dhcp_lease_expires",
     "dns_suffix",
     "interface_metric_ipv4",
     "interface_metric_ipv6",
@@ -72,6 +76,10 @@ mod windows_impl {
         pub index: Option<u32>,
         #[serde(rename = "DHCPEnabled")]
         pub dhcp_enabled: Option<bool>,
+        #[serde(rename = "DHCPLeaseObtained")]
+        pub dhcp_lease_obtained: Option<String>,
+        #[serde(rename = "DHCPLeaseExpires")]
+        pub dhcp_lease_expires: Option<String>,
         #[serde(rename = "IPSubnet")]
         pub ip_subnet: Option<Vec<String>>,
         #[serde(rename = "MTU")]
@@ -83,7 +91,7 @@ mod windows_impl {
         con.raw_query::<AdapterRecord>("SELECT Index, InterfaceIndex, Name, Description, AdapterType, NetConnectionStatus, Speed, PhysicalAdapter, NetEnabled FROM Win32_NetworkAdapter").map_err(|e| e.to_string())
     }
     pub fn configurations(con: &WMIConnection) -> Result<Vec<ConfigurationRecord>, String> {
-        con.raw_query::<ConfigurationRecord>("SELECT Index, DHCPEnabled, IPSubnet, MTU, DNSDomain FROM Win32_NetworkAdapterConfiguration").map_err(|e| e.to_string())
+        con.raw_query::<ConfigurationRecord>("SELECT Index, DHCPEnabled, DHCPLeaseObtained, DHCPLeaseExpires, IPSubnet, MTU, DNSDomain FROM Win32_NetworkAdapterConfiguration").map_err(|e| e.to_string())
     }
 }
 
@@ -255,6 +263,16 @@ fn is_adapter_item(id: &str) -> bool {
 #[cfg(any(target_os = "windows", test))]
 fn is_default_route(destination: std::net::IpAddr, prefix_length: u8) -> bool {
     prefix_length == 0 && destination.is_unspecified()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn dhcp_lease_value(enabled: Option<bool>, value: Option<&str>) -> Option<TypedValue> {
+    if enabled != Some(true) {
+        return None;
+    }
+    value
+        .and_then(crate::wmi::WmiHardwareProvider::parse_dmtf_datetime)
+        .map(TypedValue::DateTime)
 }
 
 impl NetworkWmiProvider {
@@ -433,6 +451,10 @@ impl NetworkWmiProvider {
                 "network_adapter_mtu"
                     | "ipv4_dhcp_enabled"
                     | "dhcp_enabled"
+                    | "ipv4_dhcp_lease_start"
+                    | "ipv4_dhcp_lease_end"
+                    | "dhcp_lease_obtained"
+                    | "dhcp_lease_expires"
                     | "ipv4_subnet_mask"
                     | "ipv4_prefix_length"
             ) {
@@ -470,6 +492,12 @@ impl NetworkWmiProvider {
                     "ipv4_dhcp_enabled" | "dhcp_enabled" => {
                         config.and_then(|v| v.dhcp_enabled).map(TypedValue::Boolean)
                     }
+                    "ipv4_dhcp_lease_start" | "dhcp_lease_obtained" => config.and_then(|v| {
+                        dhcp_lease_value(v.dhcp_enabled, v.dhcp_lease_obtained.as_deref())
+                    }),
+                    "ipv4_dhcp_lease_end" | "dhcp_lease_expires" => config.and_then(|v| {
+                        dhcp_lease_value(v.dhcp_enabled, v.dhcp_lease_expires.as_deref())
+                    }),
                     "ipv4_subnet_mask" => config
                         .and_then(|v| v.ip_subnet.as_ref())
                         .and_then(|m| m.iter().find(|s| s.parse::<std::net::Ipv4Addr>().is_ok()))
@@ -712,6 +740,19 @@ mod tests {
         assert!(!is_adapter_item("interface_metric_ipv6"));
         assert!(!is_adapter_item("route_metric"));
         assert!(is_adapter_item("network_adapter_name"));
+    }
+
+    #[test]
+    fn dhcp_lease_requires_enabled_dhcp_and_valid_timestamp() {
+        let date = "20261225100000.000000+540";
+        assert_eq!(
+            dhcp_lease_value(Some(true), Some(date)),
+            Some(TypedValue::DateTime("2026-12-25T01:00:00Z".into()))
+        );
+        assert_eq!(dhcp_lease_value(Some(false), Some(date)), None);
+        assert_eq!(dhcp_lease_value(None, Some(date)), None);
+        assert_eq!(dhcp_lease_value(Some(true), None), None);
+        assert_eq!(dhcp_lease_value(Some(true), Some("invalid")), None);
     }
 
     #[test]
