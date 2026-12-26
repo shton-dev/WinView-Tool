@@ -10,6 +10,9 @@ from playwright.sync_api import sync_playwright
 out = Path("gui-test-results")
 out.mkdir(exist_ok=True)
 results = []
+# Local CDP requests must not use runner HTTP proxies.
+os.environ["NO_PROXY"] = ",".join(filter(None, [os.environ.get("NO_PROXY"), "127.0.0.1", "localhost"]))
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 env = os.environ.copy()
 env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--remote-debugging-port=9222 --remote-debugging-address=127.0.0.1"
 env["WEBVIEW2_USER_DATA_FOLDER"] = str((out.parent / "gui-webview-profile").resolve())
@@ -62,7 +65,7 @@ try:
     last_error = None
     for _ in range(90):
         try:
-            with urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=1):
+            with opener.open("http://127.0.0.1:9222/json/version", timeout=2):
                 break
         except OSError as exc:
             last_error = exc
@@ -89,6 +92,10 @@ except Exception as exc:
         for command in [["tasklist", "/FI", "IMAGENAME eq msedgewebview2.exe"], ["netstat", "-ano"]]:
             result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=15)
             diagnostic.write(result.stdout + result.stderr)
+            if command[0] == "tasklist":
+                print(result.stdout, flush=True)
+            else:
+                print("\n".join(line for line in result.stdout.splitlines() if ":9222" in line), flush=True)
     try:
         from PIL import ImageGrab
         ImageGrab.grab(all_screens=True).save(out / "desktop-failed.png")
