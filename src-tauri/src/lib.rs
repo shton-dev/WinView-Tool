@@ -259,12 +259,23 @@ fn inventory_filename(company: &str, user: &str, pc: &str) -> String {
         .filter(|part| !part.is_empty())
         .collect();
     let stem = parts.join("_");
-    let stem = if stem.is_empty() { "PC管理台帳" } else { &stem };
-    let first = stem.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let stem = if stem.is_empty() {
+        "PC管理台帳"
+    } else {
+        &stem
+    };
+    let first = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
     let reserved = matches!(first.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || ["COM", "LPT"].iter().any(|prefix| {
             first.strip_prefix(prefix).is_some_and(|suffix| {
-                matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+                matches!(
+                    suffix,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
             })
         });
     if reserved {
