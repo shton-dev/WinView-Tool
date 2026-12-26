@@ -490,6 +490,32 @@ mod tests {
     }
 
     #[test]
+    fn inventory_fields_follow_header_order_and_protect_formulas() {
+        let metadata = builtin_registry().unwrap();
+        let fields = InventoryFields {
+            management_number: "=1+1".into(),
+            site: "本社".into(),
+            company: "会社,名".into(),
+            department: "総務部".into(),
+            location: "2階".into(),
+        };
+        let bytes = export_with_inventory_fields(&[], &metadata, "inventory", &fields).unwrap();
+        let mut reader = csv::Reader::from_reader(&bytes[3..]);
+        let headers = reader.headers().unwrap().clone();
+        let row = reader.records().next().unwrap().unwrap();
+        assert_eq!(headers.len(), 18);
+        assert_eq!(row.len(), 18);
+        assert_eq!(
+            headers.iter().take(6).collect::<Vec<_>>(),
+            ["管理番号", "拠点", "会社名", "使用者", "所属部署", "設置場所"]
+        );
+        assert_eq!(
+            row.iter().take(6).collect::<Vec<_>>(),
+            ["'=1+1", "本社", "会社,名", "", "総務部", "2階"]
+        );
+    }
+
+    #[test]
     fn writes_utf8_bom_and_crlf_header() {
         let metadata = builtin_registry().unwrap();
         let bytes = export_csv(&[], &metadata).unwrap();
