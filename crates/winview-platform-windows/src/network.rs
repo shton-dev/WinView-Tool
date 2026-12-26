@@ -938,11 +938,9 @@ impl NetworkWmiProvider {
                         };
                         Some(TypedValue::String(kind.into()))
                     }
-                    "ipv6_scope_id" => {
-                        Some(TypedValue::UInt64(u64::from(unsafe {
-                            row.ScopeId.Anonymous.Value
-                        })))
-                    }
+                    "ipv6_scope_id" => Some(TypedValue::UInt64(u64::from(unsafe {
+                        row.ScopeId.Anonymous.Value
+                    }))),
                     "ipv6_dad_state" => Some(TypedValue::String(match row.DadState.0 {
                         0 => "invalid".into(),
                         1 => "tentative".into(),
