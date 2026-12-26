@@ -161,7 +161,20 @@ try:
             assert selected == label, f"CSV mode mismatch: expected {label}, got {selected}"
         def native_inventory():
             native_mode("PC管理台帳CSV")
-            window.child_window(auto_id="export-button", control_type="Button").wrapper_object().invoke()
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                # Re-enumerate after the footer reflows when inventory mode is selected.
+                buttons = window.descendants(control_type="Button")
+                export = next((button for button in buttons
+                               if button.element_info.automation_id == "export-button"
+                               and button.window_text() == "CSV保存"), None)
+                if export is not None and export.is_enabled():
+                    print(f"Inventory export bounds: {export.rectangle()}", flush=True)
+                    export.invoke()
+                    break
+                time.sleep(0.5)
+            else:
+                raise RuntimeError("Inventory CSV export button not ready after mode change")
             window.child_window(title="キャンセル", control_type="Button").wait("visible", timeout=30)
             fields = [("管理番号", "TEST-001"), ("会社名", "テスト会社"), ("拠点", "本社"),
                       ("所属部署", "総務部"), ("使用者", "テスト使用者"), ("設置場所", "事務室")]
