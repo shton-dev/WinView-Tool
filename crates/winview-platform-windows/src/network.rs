@@ -716,7 +716,7 @@ impl NetworkWmiProvider {
             let con = WMIConnection::with_namespace_path("ROOT\\StandardCimv2")
                 .map_err(|_| "NetAdapter CIMに接続できません".to_string())?;
             let rows = con
-                .exec_query("SELECT InterfaceIndex, InterfaceType FROM MSFT_NetAdapter WHERE Virtual = TRUE".into())
+                .exec_query("SELECT InterfaceIndex, InterfaceType FROM MSFT_NetAdapter WHERE Virtual = TRUE")
                 .map_err(|_| "仮想NICを取得できません".to_string())?;
             let mut result = Vec::new();
             for row in rows {
@@ -910,7 +910,7 @@ impl NetworkWmiProvider {
                     "ipv6_address" => {
                         let address =
                             std::net::Ipv6Addr::from(unsafe { row.Address.Ipv6.sin6_addr });
-                        let scope = unsafe { row.ScopeId.Value };
+                        let scope = unsafe { row.ScopeId.Anonymous.Value };
                         let text = if scope == 0 {
                             address.to_string()
                         } else {
@@ -931,7 +931,7 @@ impl NetworkWmiProvider {
                             "link_local"
                         } else if address.is_unique_local() {
                             "unique_local"
-                        } else if address.is_ipv4_mapped() {
+                        } else if address.to_ipv4_mapped().is_some() {
                             "ipv4_mapped"
                         } else {
                             "other_unicast"
@@ -939,7 +939,9 @@ impl NetworkWmiProvider {
                         Some(TypedValue::String(kind.into()))
                     }
                     "ipv6_scope_id" => {
-                        Some(TypedValue::UInt64(u64::from(unsafe { row.ScopeId.Value })))
+                        Some(TypedValue::UInt64(u64::from(unsafe {
+                            row.ScopeId.Anonymous.Value
+                        })))
                     }
                     "ipv6_dad_state" => Some(TypedValue::String(match row.DadState.0 {
                         0 => "invalid".into(),
