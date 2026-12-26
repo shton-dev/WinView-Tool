@@ -6,6 +6,8 @@ import urllib.request
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+from pywinauto import Desktop
+from PIL import ImageGrab
 
 out = Path("gui-test-results")
 out.mkdir(exist_ok=True)
@@ -73,7 +75,31 @@ try:
                 raise RuntimeError("Application exited before WebView was ready")
             time.sleep(1)
     else:
-        raise RuntimeError(f"WebView2 debugging endpoint unavailable; app exit={app.poll()}; last error={last_error}")
+        # Native UI Automation does not depend on the WebView debugging port.
+        window = Desktop(backend="uia").window(process=app.pid, title="WinView Tool")
+        window.wait("visible", timeout=30)
+        def native_capture(name):
+            rect = window.rectangle()
+            ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom), all_screens=True).save(out / (name + ".png"))
+        def native_check(name, action):
+            action()
+            native_capture(name)
+            results.append({"test": name, "status": "pass", "backend": "uia"})
+        def native_button(name):
+            control = window.child_window(title=name, control_type="Button")
+            control.wait("enabled", timeout=120)
+            control.wrapper_object().invoke()
+        def native_collect(category):
+            tab = window.child_window(title=category, control_type="TabItem")
+            tab.wait("visible", timeout=30)
+            tab.wrapper_object().select()
+            native_button("調査開始")
+            window.child_window(title="CSV保存", control_type="Button").wait("enabled", timeout=120)
+            window.child_window(title="調査開始", control_type="Button").wait("enabled", timeout=120)
+        native_check("01-startup-native", lambda: None)
+        for index, category in enumerate(["PC情報", "CPU", "Network"], 2):
+            native_check(f"0{index}-native", lambda category=category: native_collect(category))
+        raise RuntimeError("Native collection smoke tests completed; full CDP suite remains unavailable")
     with sync_playwright() as p:
         browser = p.chromium.connect_over_cdp("http://127.0.0.1:9222", timeout=15000)
         page = browser.contexts[0].pages[0]
