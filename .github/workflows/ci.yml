@@ -64,3 +64,8 @@ jobs:
           path: target/release/winview-app.exe
           if-no-files-found: error
           retention-days: 14
+
+  gui-tests:
+    needs: check
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/Codex')
+    uses: ./.github/workflows/gui-tests.yml
