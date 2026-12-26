@@ -509,7 +509,14 @@ mod tests {
         assert_eq!(row.len(), 18);
         assert_eq!(
             headers.iter().take(6).collect::<Vec<_>>(),
-            ["管理番号", "拠点", "会社名", "使用者", "所属部署", "設置場所"]
+            [
+                "管理番号",
+                "拠点",
+                "会社名",
+                "使用者",
+                "所属部署",
+                "設置場所"
+            ]
         );
         assert_eq!(
             row.iter().take(6).collect::<Vec<_>>(),
