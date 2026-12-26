@@ -282,6 +282,24 @@ pub fn export_with_mode(
     metadata: &MetadataRegistry,
     mode: &str,
 ) -> Result<Vec<u8>, String> {
+    export_with_inventory_fields(items, metadata, mode, &InventoryFields::default())
+}
+
+#[derive(Default)]
+pub struct InventoryFields {
+    pub management_number: String,
+    pub site: String,
+    pub company: String,
+    pub department: String,
+    pub location: String,
+}
+
+pub fn export_with_inventory_fields(
+    items: &[CollectedItem],
+    metadata: &MetadataRegistry,
+    mode: &str,
+    fields: &InventoryFields,
+) -> Result<Vec<u8>, String> {
     if mode == "detail" {
         return export_csv(items, metadata);
     }
@@ -355,6 +373,8 @@ pub fn export_with_mode(
         writer
             .write_record([
                 "管理番号",
+                "拠点",
+                "会社名",
                 "使用者",
                 "所属部署",
                 "設置場所",
@@ -375,10 +395,12 @@ pub fn export_with_mode(
         let get = |id| inventory_value(items, id);
         writer
             .write_record([
+                safe_text(&fields.management_number),
+                safe_text(&fields.site),
+                safe_text(&fields.company),
                 String::new(),
-                String::new(),
-                String::new(),
-                String::new(),
+                safe_text(&fields.department),
+                safe_text(&fields.location),
                 get("computer_name"),
                 get("manufacturer"),
                 get("model"),
