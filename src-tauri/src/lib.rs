@@ -154,7 +154,7 @@ async fn export_csv(
     items: Vec<CollectedItem>,
     network_permissions: Vec<String>,
     mode: String,
-    inventory_fields: Option<[String; 5]>,
+    inventory_fields: Option<[String; 6]>,
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if items.is_empty() {
@@ -174,21 +174,36 @@ async fn export_csv(
                 ));
             }
         }
-        let [management_number, site, company, department, location] =
+        let [management_number, site, company, user, department, location] =
             inventory_fields.unwrap_or_default();
         let fields = InventoryFields {
             management_number,
             site,
             company,
+            user,
             department,
             location,
         };
         let bytes = build_csv(&items, &metadata, &mode, &fields)?;
 
+        let filename = if mode == "inventory" {
+            let pc_name = items
+                .iter()
+                .filter(|item| item.item_id.as_str() == "computer_name")
+                .find_map(|item| match &item.value {
+                    Some(winview_core::TypedValue::String(name)) => Some(name.as_str()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            inventory_filename(&fields.company, &fields.user, pc_name)
+        } else {
+            "WinView-Tool.csv".into()
+        };
         let selected = app
             .dialog()
             .file()
             .add_filter("CSVファイル", &["csv"])
+            .set_file_name(&filename)
             .blocking_save_file();
         let Some(selected) = selected else {
             return Ok(None);
@@ -220,6 +235,43 @@ async fn export_csv(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn inventory_filename(company: &str, user: &str, pc: &str) -> String {
+    let parts: Vec<String> = [company, user, pc]
+        .into_iter()
+        .map(|part| {
+            part.chars()
+                .map(|ch| {
+                    if ch.is_control()
+                        || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+                    {
+                        '_'
+                    } else {
+                        ch
+                    }
+                })
+                .take(40)
+                .collect::<String>()
+                .trim_matches(|ch: char| ch.is_whitespace() || ch == '.')
+                .to_owned()
+        })
+        .filter(|part| !part.is_empty())
+        .collect();
+    let stem = parts.join("_");
+    let stem = if stem.is_empty() { "PC管理台帳" } else { &stem };
+    let first = stem.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let reserved = matches!(first.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            first.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+            })
+        });
+    if reserved {
+        format!("_{stem}.csv")
+    } else {
+        format!("{stem}.csv")
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
