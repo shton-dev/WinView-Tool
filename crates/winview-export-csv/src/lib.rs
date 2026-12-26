@@ -276,6 +276,153 @@ pub fn export_csv(items: &[CollectedItem], metadata: &MetadataRegistry) -> Resul
     Ok(output)
 }
 
+/// 読みやすさを優先した日本語形式と、1台1行の資産台帳形式。
+pub fn export_with_mode(
+    items: &[CollectedItem],
+    metadata: &MetadataRegistry,
+    mode: &str,
+) -> Result<Vec<u8>, String> {
+    if mode == "detail" {
+        return export_csv(items, metadata);
+    }
+    if !matches!(mode, "japanese" | "inventory") {
+        return Err("不明なCSV保存モードです".into());
+    }
+    for item in items {
+        let definition = metadata
+            .item(&item.item_id)
+            .ok_or_else(|| format!("未登録のCSV項目です: {}", item.item_id))?;
+        item.validate(definition).map_err(|error| error.to_string())?;
+    }
+    let mut writer = csv::WriterBuilder::new()
+        .has_headers(false)
+        .terminator(csv::Terminator::CRLF)
+        .from_writer(Vec::new());
+    if mode == "japanese" {
+        writer
+            .write_record(["分類", "項目名", "対象", "取得値", "単位", "状態"])
+            .map_err(|error| error.to_string())?;
+        for item in items {
+            let definition = metadata.item(&item.item_id).ok_or("未登録のCSV項目です")?;
+            let category = match item.category_id.as_str() {
+                "pc" => "PC",
+                "cpu" => "CPU",
+                "network" => "ネットワーク",
+                other => other,
+            };
+            let (value, unit) = match item.value.as_ref() {
+                Some(TypedValue::Bytes(bytes)) => (gib(*bytes), "GiB".into()),
+                Some(TypedValue::Boolean(value)) => {
+                    (if *value { "はい" } else { "いいえ" }.into(), String::new())
+                }
+                value => (
+                    value.map(value_to_string).unwrap_or_default(),
+                    definition.unit.as_deref().map(safe_text).unwrap_or_default(),
+                ),
+            };
+            let status = match item.status {
+                winview_core::CollectionStatus::Success => "成功",
+                winview_core::CollectionStatus::Partial => "一部取得",
+                winview_core::CollectionStatus::Unavailable => "利用不可",
+                winview_core::CollectionStatus::AccessDenied => "アクセス拒否",
+                winview_core::CollectionStatus::Unsupported => "未対応",
+                winview_core::CollectionStatus::NotPresent => "対象なし",
+                winview_core::CollectionStatus::NotApplicable => "適用外",
+                winview_core::CollectionStatus::TimedOut => "タイムアウト",
+                winview_core::CollectionStatus::Cancelled => "中止",
+                winview_core::CollectionStatus::Error => "エラー",
+            };
+            writer
+                .write_record([
+                    safe_text(category),
+                    safe_text(item_name(item.item_id.as_str())),
+                    item.instance_id
+                        .as_ref()
+                        .map(|id| safe_text(id.as_str()))
+                        .unwrap_or_default(),
+                    value,
+                    unit,
+                    status.into(),
+                ])
+                .map_err(|error| error.to_string())?;
+        }
+    } else {
+        writer
+            .write_record([
+                "管理番号",
+                "使用者",
+                "所属部署",
+                "設置場所",
+                "PC名",
+                "メーカー",
+                "型番",
+                "OS",
+                "OSバージョン",
+                "OSビルド",
+                "CPU",
+                "メモリ(GiB)",
+                "ドライブ容量(GiB・対象別)",
+                "GPU",
+                "起動方式",
+                "備考",
+            ])
+            .map_err(|error| error.to_string())?;
+        let get = |id| inventory_value(items, id);
+        writer
+            .write_record([
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                get("computer_name"),
+                get("manufacturer"),
+                get("model"),
+                get("os_name"),
+                get("os_version"),
+                get("os_build"),
+                get("cpu_name"),
+                get("memory_total"),
+                get("drive_total"),
+                get("gpu_name"),
+                get("system_boot_mode"),
+                String::new(),
+            ])
+            .map_err(|error| error.to_string())?;
+    }
+    let bytes = writer
+        .into_inner()
+        .map_err(|error| error.into_error().to_string())?;
+    let mut output = vec![0xEF, 0xBB, 0xBF];
+    output.extend_from_slice(&bytes);
+    Ok(output)
+}
+
+fn gib(bytes: u64) -> String {
+    format!("{:.2}", bytes as f64 / 1_073_741_824.0)
+}
+
+fn inventory_value(items: &[CollectedItem], id: &str) -> String {
+    let values: Vec<String> = items
+        .iter()
+        .filter(|item| item.item_id.as_str() == id)
+        .filter_map(|item| {
+            let value = match item.value.as_ref()? {
+                TypedValue::Bytes(bytes) => gib(*bytes),
+                value => value_to_string(value),
+            };
+            if id == "drive_total" {
+                Some(match item.instance_id.as_ref() {
+                    Some(instance) => format!("{}: {value}", instance.as_str()),
+                    None => value,
+                })
+            } else {
+                Some(value)
+            }
+        })
+        .collect();
+    safe_text(&values.join(" / "))
+}
+
 pub fn export_status() -> &'static str {
     "WinView CSV Export ready"
 }
@@ -299,6 +446,20 @@ mod tests {
             duration_ms: None,
             error: None,
         }
+    }
+
+    #[test]
+    fn alternate_modes_keep_bom_and_protect_text() {
+        let metadata = builtin_registry().unwrap();
+        let items = [sample_item(TypedValue::String("=1+1".into()))];
+        for mode in ["japanese", "inventory"] {
+            let bytes = export_with_mode(&items, &metadata, mode).unwrap();
+            assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
+            let text = String::from_utf8(bytes[3..].to_vec()).unwrap();
+            assert!(text.contains("'=1+1"));
+            assert_eq!(text.matches("\r\n").count(), 2);
+        }
+        assert!(export_with_mode(&items, &metadata, "unknown").is_err());
     }
 
     #[test]
