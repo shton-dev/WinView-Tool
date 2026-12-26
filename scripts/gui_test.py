@@ -93,6 +93,7 @@ try:
                 with (out / (name + "-controls.txt")).open("w", encoding="utf-8") as stream:
                     with contextlib.redirect_stdout(stream):
                         window.print_control_identifiers()
+                print((out / (name + "-controls.txt")).read_text(encoding="utf-8"), flush=True)
                 raise
         def native_button(name):
             control = window.child_window(title=name, control_type="Button")
@@ -108,8 +109,17 @@ try:
             native_button("調査開始")
             time.sleep(1)
             native_capture("collection-started-" + category)
-            window.child_window(title="CSV保存", control_type="Button").wait("enabled", timeout=120)
-            window.child_window(title="調査開始", control_type="Button").wait("enabled", timeout=120)
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                statuses = [control.window_text() for control in window.descendants()
+                            if any(word in control.window_text() for word in ("調査中", "完了", "失敗", "Rustとの接続"))]
+                print(f"Collection status: {statuses[:12]}", flush=True)
+                if any("失敗" in status for status in statuses):
+                    raise RuntimeError(f"Application reported collection failure: {statuses[:12]}")
+                if window.child_window(title="CSV保存", control_type="Button").exists(timeout=1) and window.child_window(title="CSV保存", control_type="Button").is_enabled():
+                    return
+                time.sleep(5)
+            raise RuntimeError("CSV export remained disabled after collection")
         native_check("01-startup-native", lambda: None)
         for index, category in enumerate(["PC情報", "CPU", "Network"], 2):
             native_check(f"0{index}-native", lambda category=category: native_collect(category))
