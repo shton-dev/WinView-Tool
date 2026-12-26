@@ -57,7 +57,7 @@ jobs:
 
 
       - name: Windows実行ファイルを保存
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/Codex')
         uses: actions/upload-artifact@v4
         with:
           name: WinView-Tool-windows-x64
