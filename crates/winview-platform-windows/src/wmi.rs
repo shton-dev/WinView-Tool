@@ -87,14 +87,13 @@ mod windows_impl {
     }
     pub fn collect_video(con: &WMIConnection) -> Result<Vec<VideoControllerRecord>, String> {
         con.raw_query::<VideoControllerRecord>(
-            "SELECT Name, AdapterCompatibility, DriverVersion FROM Win32_VideoController"
-        ).map_err(|e| e.to_string())
-    }
-    pub fn collect_monitors(con: &WMIConnection) -> Result<Vec<DesktopMonitorRecord>, String> {
-        con.raw_query::<DesktopMonitorRecord>(
-            "SELECT Name FROM Win32_DesktopMonitor",
+            "SELECT Name, AdapterCompatibility, DriverVersion FROM Win32_VideoController",
         )
         .map_err(|e| e.to_string())
+    }
+    pub fn collect_monitors(con: &WMIConnection) -> Result<Vec<DesktopMonitorRecord>, String> {
+        con.raw_query::<DesktopMonitorRecord>("SELECT Name FROM Win32_DesktopMonitor")
+            .map_err(|e| e.to_string())
     }
     pub struct DisplayMode {
         pub index: u32,
@@ -561,9 +560,9 @@ impl Provider for WmiHardwareProvider {
                                     None
                                 }
                             });
-                            let detail = value.is_none().then(|| {
-                                "現在のディスプレイ設定を取得できませんでした".into()
-                            });
+                            let detail = value
+                                .is_none()
+                                .then(|| "現在のディスプレイ設定を取得できませんでした".into());
                             let mut item = Self::item(
                                 key,
                                 Some(InstanceId::new(format!("display_{}", row.index)).unwrap()),
@@ -590,10 +589,7 @@ impl Provider for WmiHardwareProvider {
                         &at,
                     ));
                 }
-                "display_adapter"
-                | "gpu_name"
-                | "gpu_vendor"
-                | "gpu_driver_version" => {
+                "display_adapter" | "gpu_name" | "gpu_vendor" | "gpu_driver_version" => {
                     #[cfg(target_os = "windows")]
                     if videos.is_empty() {
                         items.push(Self::item(
