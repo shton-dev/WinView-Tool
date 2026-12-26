@@ -134,7 +134,14 @@ try:
         def native_mode(label):
             combo = window.child_window(auto_id="csv-mode", control_type="ComboBox")
             combo.wait("enabled", timeout=30)
-            combo.wrapper_object().select(label)
+            control = combo.wrapper_object()
+            control.set_focus()
+            index = ["日本語CSV", "PC管理台帳CSV", "詳細CSV（従来形式）"].index(label)
+            control.type_keys("{HOME}" + "{DOWN}" * index + "{ENTER}")
+            time.sleep(0.5)
+            control = combo.wrapper_object()
+            selected = control.iface_value.CurrentValue
+            assert selected == label, f"CSV mode mismatch: expected {label}, got {selected}"
         def native_inventory():
             native_mode("PC管理台帳CSV")
             window.child_window(auto_id="export-button", control_type="Button").wrapper_object().invoke()
