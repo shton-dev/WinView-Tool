@@ -87,7 +87,8 @@ pub(super) fn collect(
     at: &str,
 ) {
     type ProxyResults = Vec<Result<Option<TypedValue>, String>>;
-    let groups: [(&[&str], fn(&[&str]) -> Result<ProxyResults, String>); 2] = [
+    type ProxyQuery = fn(&[&str]) -> Result<ProxyResults, String>;
+    let groups: [(&[&str], ProxyQuery); 2] = [
         (
             &[
                 "proxy_winhttp_enabled",
