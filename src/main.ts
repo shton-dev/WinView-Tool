@@ -115,7 +115,13 @@ app.innerHTML = `
     </section>
     <footer>
       <span>このPCの情報を読み取り専用で調査します。</span>
-      <div class="export-options"><label for="csv-scope">CSV保存対象</label>
+      <div class="export-options"><label for="csv-mode">保存形式</label>
+        <select id="csv-mode">
+          <option value="japanese">日本語CSV</option>
+          <option value="inventory">PC管理台帳CSV</option>
+          <option value="detail">詳細CSV（従来形式）</option>
+        </select>
+        <label for="csv-scope">CSV保存対象</label>
         <select id="csv-scope">
           <option value="all">全タブの全件</option>
           <option value="visible">表示中の行のみ</option>
@@ -143,6 +149,7 @@ const search = document.querySelector<HTMLInputElement>("#search")!;
 const statusFilter = document.querySelector<HTMLSelectElement>("#status-filter")!;
 const networkFilter = document.querySelector<HTMLSelectElement>("#network-filter")!;
 const csvScope = document.querySelector<HTMLSelectElement>("#csv-scope")!;
+const csvMode = document.querySelector<HTMLSelectElement>("#csv-mode")!;
 const exportScope = document.querySelector<HTMLElement>("#export-scope")!;
 
 let currentCategory = "pc";
@@ -340,16 +347,17 @@ function updateExportButton(): void {
   if (levelSelect) levelSelect.disabled = busy;
   for (const input of permissionInputs) input.disabled = isExporting || (isCollecting && !input.checked);
   for (const tab of tabs) tab.disabled = isExporting;
-  for (const control of [search, statusFilter, networkFilter, csvScope]) control.disabled = isExporting;
-  const total = csvScope.value === "visible" ? visibleItems().length
+  for (const control of [search, statusFilter, networkFilter, csvScope, csvMode]) control.disabled = isExporting;
+  csvScope.disabled = isExporting || csvMode.value === "inventory";
+  const total = csvMode.value !== "inventory" && csvScope.value === "visible" ? visibleItems().length
     : [...resultsByCategory.values()].reduce((sum, items) => sum + items.length, 0);
   if (exportButton) exportButton.disabled = !total || busy;
-  exportScope.textContent = `${total} 件`;
+  exportScope.textContent = csvMode.value === "inventory" && total > 0 ? "1台分（全取得済み項目から抽出）" : `${total} 件`;
 }
 
 async function exportResults(): Promise<void> {
   if (!exportButton || isExporting || isCollecting) return;
-  const allItems = csvScope.value === "visible" ? visibleItems() : [...resultsByCategory.values()].flat();
+  const allItems = csvMode.value !== "inventory" && csvScope.value === "visible" ? visibleItems() : [...resultsByCategory.values()].flat();
   if (allItems.length === 0) return;
 
   isExporting = true;
@@ -362,6 +370,7 @@ async function exportResults(): Promise<void> {
   try {
     const savedPath = await invoke<string | null>("export_csv", {
       items: allItems,
+      mode: csvMode.value,
       networkPermissions: [...grantedPermissions().keys()],
     });
     if (status) {
@@ -396,6 +405,7 @@ search.addEventListener("input", renderResults);
 statusFilter.addEventListener("change", renderResults);
 networkFilter.addEventListener("change", renderResults);
 csvScope.addEventListener("change", updateExportButton);
+csvMode.addEventListener("change", updateExportButton);
 button?.addEventListener("click", () => void collect([currentCategory]));
 collectAllButton.addEventListener("click", () => void collect(Object.keys(categoryInfo)));
 exportButton?.addEventListener("click", () => void exportResults());
