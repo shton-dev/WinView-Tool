@@ -1,12 +1,7 @@
 name: Windows GUI Tests
 
 on:
-  workflow_dispatch:
-  push:
-    branches: ['codex/Codex']
-    paths:
-      - '.github/workflows/gui-tests.yml'
-      - 'scripts/gui_test.py'
+  workflow_call:
 
 permissions:
   contents: read
@@ -17,27 +12,23 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Prepare report directory
         run: New-Item -ItemType Directory -Force gui-test-results
-      - name: Build application
+      - name: Download Windows CI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: WinView-Tool-windows-x64
+          path: target/release
+      - name: Verify downloaded executable
         run: |
-          npm ci --no-audit --no-fund
-          npm run tauri -- build --no-bundle -- --locked
-      - name: Rust tests
-        run: cargo test --locked --workspace
+          if (-not (Test-Path target/release/winview-app.exe)) {
+            throw "Windows CI executable not found"
+          }
+          Get-FileHash target/release/winview-app.exe -Algorithm SHA256 |
+            Format-List | Out-File gui-test-results/executable-sha256.txt
       - name: Install GUI test client
         run: python -m pip install playwright==1.51.0
       - name: Run GUI tests and capture PNGs
