@@ -290,6 +290,7 @@ pub struct InventoryFields {
     pub management_number: String,
     pub site: String,
     pub company: String,
+    pub user: String,
     pub department: String,
     pub location: String,
 }
@@ -398,7 +399,7 @@ pub fn export_with_inventory_fields(
                 safe_text(&fields.management_number),
                 safe_text(&fields.site),
                 safe_text(&fields.company),
-                String::new(),
+                safe_text(&fields.user),
                 safe_text(&fields.department),
                 safe_text(&fields.location),
                 get("computer_name"),
@@ -496,6 +497,7 @@ mod tests {
             management_number: "=1+1".into(),
             site: "本社".into(),
             company: "会社,名".into(),
+            user: "山田".into(),
             department: "総務部".into(),
             location: "2階".into(),
         };
@@ -511,7 +513,7 @@ mod tests {
         );
         assert_eq!(
             row.iter().take(6).collect::<Vec<_>>(),
-            ["'=1+1", "本社", "会社,名", "", "総務部", "2階"]
+            ["'=1+1", "本社", "会社,名", "山田", "総務部", "2階"]
         );
     }
 
