@@ -118,18 +118,20 @@ try:
                 print(f"Collection status: {statuses[:12]}", flush=True)
                 if any("失敗" in status for status in statuses):
                     raise RuntimeError(f"Application reported collection failure: {statuses[:12]}")
-                try:
-                    export = window.child_window(auto_id="export-button", control_type="Button").wrapper_object()
-                    if export.is_enabled() and any("完了" in status and category in status for status in statuses):
-                        return
-                except (ElementNotFoundError, InvalidWindowHandle):
-                    pass
+                if any("完了" in status and category in status for status in statuses):
+                    return
                 time.sleep(5)
-            raise RuntimeError("CSV export remained disabled after collection")
+            raise RuntimeError("Collection completion not detected")
         native_check("01-startup-native", lambda: None)
         for index, category in enumerate(["PC情報", "CPU", "Network"], 2):
             native_check(f"0{index}-native", lambda category=category: native_collect(category))
-        raise RuntimeError("Native collection smoke tests completed; full CDP suite remains unavailable")
+        def native_export_ready():
+            # Switch to the smaller PC result table before locating footer controls.
+            window.child_window(title="PC情報", control_type="TabItem").wrapper_object().click_input()
+            export = window.child_window(auto_id="export-button", control_type="Button")
+            export.wait("enabled", timeout=30)
+        native_check("05-export-ready-native", native_export_ready)
+        raise RuntimeError("Native collection and export readiness completed; inventory and CSV save remain untested")
     with sync_playwright() as p:
         browser = p.chromium.connect_over_cdp("http://127.0.0.1:9222", timeout=15000)
         page = browser.contexts[0].pages[0]
