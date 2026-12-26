@@ -130,6 +130,19 @@ app.innerHTML = `
         <button id="export-button" class="secondary-button" type="button" disabled>CSV保存</button>
       </div>
     </footer>
+    <dialog id="inventory-dialog">
+      <form method="dialog">
+        <h2>PC管理台帳の管理情報</h2>
+        <p>すべて任意入力。未入力の項目は空欄で保存します。</p>
+        <p><label>管理番号 <input name="managementNumber" type="text"></label></p>
+        <p><label>拠点 <input name="site" type="text"></label></p>
+        <p><label>会社名 <input name="company" type="text"></label></p>
+        <p><label>所属部署 <input name="department" type="text"></label></p>
+        <p><label>設置場所 <input name="location" type="text"></label></p>
+        <button type="submit" value="save">保存先を選択</button>
+        <button type="submit" value="cancel">キャンセル</button>
+      </form>
+    </dialog>
   </main>
 `;
 
@@ -150,6 +163,25 @@ const statusFilter = document.querySelector<HTMLSelectElement>("#status-filter")
 const networkFilter = document.querySelector<HTMLSelectElement>("#network-filter")!;
 const csvScope = document.querySelector<HTMLSelectElement>("#csv-scope")!;
 const csvMode = document.querySelector<HTMLSelectElement>("#csv-mode")!;
+const inventoryDialog = document.querySelector<HTMLDialogElement>("#inventory-dialog")!;
+const inventoryForm = inventoryDialog.querySelector<HTMLFormElement>("form")!;
+
+function requestInventoryFields(): Promise<string[] | null> {
+  inventoryForm.reset();
+  inventoryDialog.returnValue = "";
+  return new Promise(resolve => {
+    inventoryDialog.addEventListener("close", () => {
+      const data = new FormData(inventoryForm);
+      const fields = inventoryDialog.returnValue === "save"
+        ? ["managementNumber", "site", "company", "department", "location"]
+          .map(name => String(data.get(name) ?? ""))
+        : null;
+      inventoryForm.reset();
+      resolve(fields);
+    }, { once: true });
+    inventoryDialog.showModal();
+  });
+}
 const exportScope = document.querySelector<HTMLElement>("#export-scope")!;
 
 let currentCategory = "pc";
@@ -368,9 +400,18 @@ async function exportResults(): Promise<void> {
     status.dataset.state = "working";
   }
   try {
+    const inventoryFields = csvMode.value === "inventory" ? await requestInventoryFields() : null;
+    if (csvMode.value === "inventory" && inventoryFields === null) {
+      if (status) {
+        status.textContent = "CSV保存をキャンセルしました。";
+        status.dataset.state = "working";
+      }
+      return;
+    }
     const savedPath = await invoke<string | null>("export_csv", {
       items: allItems,
       mode: csvMode.value,
+      inventoryFields,
       networkPermissions: [...grantedPermissions().keys()],
     });
     if (status) {
