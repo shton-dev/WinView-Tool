@@ -117,7 +117,7 @@ mod windows_impl {
                 break;
             }
             // DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
-            if device.StateFlags & 1 == 0 {
+            if device.StateFlags.0 & 1 == 0 {
                 continue;
             }
             let mut mode = DEVMODEW {
