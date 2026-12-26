@@ -131,9 +131,9 @@ mod configuration;
 #[cfg(target_os = "windows")]
 mod proxy;
 #[cfg(target_os = "windows")]
-mod vpn;
-#[cfg(target_os = "windows")]
 mod statistics;
+#[cfg(target_os = "windows")]
+mod vpn;
 
 #[derive(Debug, Clone)]
 struct RouteSnapshot {
