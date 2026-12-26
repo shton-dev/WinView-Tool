@@ -1,0 +1,61 @@
+name: Windows GUI Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/Codex']
+    paths:
+      - '.github/workflows/gui-tests.yml'
+      - 'scripts/gui_test.py'
+
+permissions:
+  contents: read
+
+jobs:
+  gui:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare report directory
+        run: New-Item -ItemType Directory -Force gui-test-results
+      - name: Build application
+        run: |
+          npm ci --no-audit --no-fund
+          npm run tauri -- build --no-bundle -- --locked
+      - name: Rust tests
+        run: cargo test --locked --workspace
+      - name: Install GUI test client
+        run: python -m pip install playwright==1.51.0
+      - name: Run GUI tests and capture PNGs
+        run: python scripts/gui_test.py
+      - name: Package results
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force gui-test-results | Out-Null
+          if (-not (Test-Path gui-test-results/results.json)) {
+            '{"status":"not completed","message":"See workflow logs"}' | Set-Content gui-test-results/results.json
+          }
+          Compress-Archive -Path gui-test-results/* -DestinationPath gui-test-results.zip -Force
+      - name: Upload GUI test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinView-GUI-test-results
+          path: gui-test-results.zip
+          if-no-files-found: error
+          retention-days: 14
