@@ -30,7 +30,7 @@ jobs:
           Get-FileHash target/release/winview-app.exe -Algorithm SHA256 |
             Format-List | Out-File gui-test-results/executable-sha256.txt
       - name: Install GUI test client
-        run: python -m pip install playwright==1.51.0
+        run: python -m pip install playwright==1.51.0 pillow==11.2.1
       - name: Run GUI tests and capture PNGs
         run: python scripts/gui_test.py
       - name: Package results
