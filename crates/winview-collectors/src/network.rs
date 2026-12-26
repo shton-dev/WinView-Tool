@@ -237,11 +237,15 @@ mod tests {
         let selected = vec![
             ItemId::new("network_adapter_name").unwrap(),
             ItemId::new("network_adapter_mac").unwrap(),
+            ItemId::new("dhcp_server_ipv6").unwrap(),
         ];
         let collector = NetworkCollector::new().with_requested_items(&selected);
         assert_eq!(
             collector.requested_items(),
-            &[ItemId::new("network_adapter_name").unwrap()]
+            &[
+                ItemId::new("network_adapter_name").unwrap(),
+                ItemId::new("network_adapter_mac").unwrap(),
+            ]
         );
     }
 
