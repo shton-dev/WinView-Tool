@@ -65,7 +65,7 @@ def cancel():
 
 try:
     last_error = None
-    for _ in range(90):
+    for _ in range(15):
         try:
             with opener.open("http://127.0.0.1:9222/json/version", timeout=2):
                 break
@@ -82,18 +82,32 @@ try:
             rect = window.rectangle()
             ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom), all_screens=True).save(out / (name + ".png"))
         def native_check(name, action):
-            action()
-            native_capture(name)
-            results.append({"test": name, "status": "pass", "backend": "uia"})
+            try:
+                action()
+                native_capture(name)
+                results.append({"test": name, "status": "pass", "backend": "uia"})
+            except Exception as exc:
+                results.append({"test": name, "status": "fail", "backend": "uia", "error": str(exc)})
+                native_capture(name + "-failed")
+                import contextlib
+                with (out / (name + "-controls.txt")).open("w", encoding="utf-8") as stream:
+                    with contextlib.redirect_stdout(stream):
+                        window.print_control_identifiers()
+                raise
         def native_button(name):
             control = window.child_window(title=name, control_type="Button")
             control.wait("enabled", timeout=120)
-            control.wrapper_object().invoke()
+            window.set_focus()
+            control.wrapper_object().click_input()
         def native_collect(category):
             tab = window.child_window(title=category, control_type="TabItem")
             tab.wait("visible", timeout=30)
-            tab.wrapper_object().select()
+            window.set_focus()
+            tab.wrapper_object().click_input()
+            time.sleep(0.5)
             native_button("調査開始")
+            time.sleep(1)
+            native_capture("collection-started-" + category)
             window.child_window(title="CSV保存", control_type="Button").wait("enabled", timeout=120)
             window.child_window(title="調査開始", control_type="Button").wait("enabled", timeout=120)
         native_check("01-startup-native", lambda: None)
