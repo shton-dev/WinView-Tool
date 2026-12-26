@@ -270,14 +270,17 @@ fn power_snapshot() -> Option<PowerSnapshot> {
 
 #[cfg(target_os = "windows")]
 fn boot_mode() -> Option<String> {
-    use windows::core::w;
-    match registry_dword(
-        w!("SYSTEM\\CurrentControlSet\\Control"),
-        w!("PEFirmwareType"),
-    )? {
-        1 => Some("bios".into()),
-        2 => Some("uefi".into()),
-        _ => None,
+    use windows::Win32::System::SystemInformation::{
+        FIRMWARE_TYPE, FirmwareTypeBios, FirmwareTypeUefi, GetFirmwareType,
+    };
+    let mut firmware = FIRMWARE_TYPE::default();
+    unsafe { GetFirmwareType(&mut firmware) }.ok()?;
+    if firmware == FirmwareTypeBios {
+        Some("bios".into())
+    } else if firmware == FirmwareTypeUefi {
+        Some("uefi".into())
+    } else {
+        None
     }
 }
 
