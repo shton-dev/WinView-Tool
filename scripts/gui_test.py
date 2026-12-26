@@ -7,6 +7,8 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 from pywinauto import Desktop
+from pywinauto.findwindows import ElementNotFoundError
+from pywinauto.controls.hwndwrapper import InvalidWindowHandle
 from PIL import ImageGrab
 
 out = Path("gui-test-results")
@@ -116,8 +118,12 @@ try:
                 print(f"Collection status: {statuses[:12]}", flush=True)
                 if any("失敗" in status for status in statuses):
                     raise RuntimeError(f"Application reported collection failure: {statuses[:12]}")
-                if window.child_window(title="CSV保存", control_type="Button").exists(timeout=1) and window.child_window(title="CSV保存", control_type="Button").is_enabled():
-                    return
+                try:
+                    export = window.child_window(auto_id="export-button", control_type="Button").wrapper_object()
+                    if export.is_enabled() and any("完了" in status and category in status for status in statuses):
+                        return
+                except (ElementNotFoundError, InvalidWindowHandle):
+                    pass
                 time.sleep(5)
             raise RuntimeError("CSV export remained disabled after collection")
         native_check("01-startup-native", lambda: None)
