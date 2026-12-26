@@ -5,7 +5,7 @@ use winview_core::{
     CategoryId, CollectedItem, CollectionLevel, CollectionSession, Collector, ItemId,
     MetadataRegistry, ProviderContext, ProviderRegistry, Sensitivity, builtin_registry,
 };
-use winview_export_csv::export_with_mode as build_csv;
+use winview_export_csv::{InventoryFields, export_with_inventory_fields as build_csv};
 use winview_platform_windows::{
     WindowsSystemProvider, cpu::CpuWmiProvider, network::NetworkWmiProvider,
     wmi::WmiHardwareProvider,
@@ -154,6 +154,7 @@ async fn export_csv(
     items: Vec<CollectedItem>,
     network_permissions: Vec<String>,
     mode: String,
+    inventory_fields: Option<[String; 5]>,
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if items.is_empty() {
@@ -173,7 +174,16 @@ async fn export_csv(
                 ));
             }
         }
-        let bytes = build_csv(&items, &metadata, &mode)?;
+        let [management_number, site, company, department, location] =
+            inventory_fields.unwrap_or_default();
+        let fields = InventoryFields {
+            management_number,
+            site,
+            company,
+            department,
+            location,
+        };
+        let bytes = build_csv(&items, &metadata, &mode, &fields)?;
 
         let selected = app
             .dialog()
