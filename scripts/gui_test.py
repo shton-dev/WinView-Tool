@@ -12,7 +12,9 @@ out.mkdir(exist_ok=True)
 results = []
 env = os.environ.copy()
 env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--remote-debugging-port=9222 --remote-debugging-address=127.0.0.1"
-app = subprocess.Popen(["target/release/winview-app.exe"], env=env)
+env["WEBVIEW2_USER_DATA_FOLDER"] = str((out.parent / "gui-webview-profile").resolve())
+log = (out / "application.log").open("wb")
+app = subprocess.Popen(["target/release/winview-app.exe"], env=env, stdout=log, stderr=subprocess.STDOUT)
 page = None
 
 def check(name, action):
@@ -57,14 +59,18 @@ def cancel():
     assert page.locator("#export-button").is_enabled()
 
 try:
+    last_error = None
     for _ in range(90):
         try:
             with urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=1):
                 break
-        except OSError:
+        except OSError as exc:
+            last_error = exc
             if app.poll() is not None:
                 raise RuntimeError("Application exited before WebView was ready")
             time.sleep(1)
+    else:
+        raise RuntimeError(f"WebView2 debugging endpoint unavailable; app exit={app.poll()}; last error={last_error}")
     with sync_playwright() as p:
         browser = p.chromium.connect_over_cdp("http://127.0.0.1:9222", timeout=15000)
         page = browser.contexts[0].pages[0]
@@ -78,6 +84,16 @@ try:
         check("08-detail-mode", lambda: page.locator("#csv-mode").select_option("detail"))
 except Exception as exc:
     results.append({"test": "suite", "status": "fail", "error": str(exc)})
+    with (out / "diagnostics.txt").open("w", encoding="utf-8") as diagnostic:
+        diagnostic.write(f"Application PID: {app.pid}; exit: {app.poll()}\n")
+        for command in [["tasklist", "/FI", "IMAGENAME eq msedgewebview2.exe"], ["netstat", "-ano"]]:
+            result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=15)
+            diagnostic.write(result.stdout + result.stderr)
+    try:
+        from PIL import ImageGrab
+        ImageGrab.grab(all_screens=True).save(out / "desktop-failed.png")
+    except Exception as capture_error:
+        results.append({"test": "desktop-capture", "status": "fail", "error": str(capture_error)})
     raise
 finally:
     (out / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -86,3 +102,5 @@ finally:
         app.wait(timeout=10)
     except subprocess.TimeoutExpired:
         app.kill()
+        app.wait()
+    log.close()
