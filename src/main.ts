@@ -137,6 +137,7 @@ app.innerHTML = `
         <p><label>管理番号 <input name="managementNumber" type="text"></label></p>
         <p><label>拠点 <input name="site" type="text"></label></p>
         <p><label>会社名 <input name="company" type="text"></label></p>
+        <p><label>使用者 <input name="user" type="text"></label></p>
         <p><label>所属部署 <input name="department" type="text"></label></p>
         <p><label>設置場所 <input name="location" type="text"></label></p>
         <button type="submit" value="save">保存先を選択</button>
@@ -173,7 +174,7 @@ function requestInventoryFields(): Promise<string[] | null> {
     inventoryDialog.addEventListener("close", () => {
       const data = new FormData(inventoryForm);
       const fields = inventoryDialog.returnValue === "save"
-        ? ["managementNumber", "site", "company", "department", "location"]
+        ? ["managementNumber", "site", "company", "user", "department", "location"]
           .map(name => String(data.get(name) ?? ""))
         : null;
       inventoryForm.reset();
