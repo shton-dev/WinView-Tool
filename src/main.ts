@@ -135,11 +135,11 @@ app.innerHTML = `
         <h2>PC管理台帳の管理情報</h2>
         <p>すべて任意入力。未入力の項目は空欄で保存します。</p>
         <p><label>管理番号 <input name="managementNumber" type="text"></label></p>
-        <p><label>拠点 <input name="site" type="text"></label></p>
         <p><label>会社名 <input name="company" type="text"></label></p>
-        <p><label>使用者 <input name="user" type="text"></label></p>
         <p><label>所属部署 <input name="department" type="text"></label></p>
+        <p><label>使用者 <input name="user" type="text"></label></p>
         <p><label>設置場所 <input name="location" type="text"></label></p>
+        <p><label>拠点 <input name="site" type="text"></label></p>
         <button type="submit" value="save">保存先を選択</button>
         <button type="submit" value="cancel">キャンセル</button>
       </form>
