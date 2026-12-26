@@ -56,14 +56,11 @@ mod windows_impl {
         pub name: Option<String>,
         pub adapter_compatibility: Option<String>,
         pub driver_version: Option<String>,
-        pub current_refresh_rate: Option<u32>,
     }
     #[derive(Debug, Deserialize)]
     #[serde(rename_all = "PascalCase")]
     pub struct DesktopMonitorRecord {
         pub name: Option<String>,
-        pub screen_width: Option<u32>,
-        pub screen_height: Option<u32>,
     }
     #[derive(Debug, Deserialize)]
     #[serde(rename_all = "PascalCase")]
@@ -90,15 +87,60 @@ mod windows_impl {
     }
     pub fn collect_video(con: &WMIConnection) -> Result<Vec<VideoControllerRecord>, String> {
         con.raw_query::<VideoControllerRecord>(
-            "SELECT Name, AdapterCompatibility, DriverVersion, CurrentRefreshRate FROM Win32_VideoController"
+            "SELECT Name, AdapterCompatibility, DriverVersion FROM Win32_VideoController"
         ).map_err(|e| e.to_string())
     }
     pub fn collect_monitors(con: &WMIConnection) -> Result<Vec<DesktopMonitorRecord>, String> {
         con.raw_query::<DesktopMonitorRecord>(
-            "SELECT Name, ScreenWidth, ScreenHeight FROM Win32_DesktopMonitor",
+            "SELECT Name FROM Win32_DesktopMonitor",
         )
         .map_err(|e| e.to_string())
     }
+    pub struct DisplayMode {
+        pub index: u32,
+        pub mode: Option<(u32, u32, u32)>,
+    }
+
+    pub fn collect_display_modes() -> Vec<DisplayMode> {
+        use windows::Win32::Graphics::Gdi::{
+            DEVMODEW, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW,
+            EnumDisplaySettingsW,
+        };
+        use windows::core::PCWSTR;
+
+        let mut modes = Vec::new();
+        for index in 0..u32::MAX {
+            let mut device = DISPLAY_DEVICEW {
+                cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+                ..Default::default()
+            };
+            if !unsafe { EnumDisplayDevicesW(PCWSTR::null(), index, &mut device, 0) }.as_bool() {
+                break;
+            }
+            // DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+            if device.StateFlags & 1 == 0 {
+                continue;
+            }
+            let mut mode = DEVMODEW {
+                dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+                ..Default::default()
+            };
+            let ok = unsafe {
+                EnumDisplaySettingsW(
+                    PCWSTR(device.DeviceName.as_ptr()),
+                    ENUM_CURRENT_SETTINGS,
+                    &mut mode,
+                )
+            }
+            .as_bool();
+            modes.push(DisplayMode {
+                index,
+                mode: ok.then_some((mode.dmPelsWidth, mode.dmPelsHeight, mode.dmDisplayFrequency)),
+            });
+        }
+        modes
+    }
+
     pub fn collect_batteries(con: &WMIConnection) -> Result<Vec<BatteryRecord>, String> {
         con.raw_query::<BatteryRecord>(
             "SELECT BatteryStatus, EstimatedChargeRemaining, DesignCapacity, FullChargeCapacity FROM Win32_Battery"
@@ -300,13 +342,12 @@ impl Provider for WmiHardwareProvider {
         let need_sys = wants(&["manufacturer", "model", "system_type", "system_hypervisor"]);
         let need_bios = wants(&["bios_manufacturer", "bios_version", "bios_release_date"]);
         let need_video = wants(&[
-            "display_refresh_rate",
             "display_adapter",
             "gpu_name",
             "gpu_vendor",
             "gpu_driver_version",
         ]);
-        let need_monitors = wants(&["display_name", "display_resolution"]);
+        let need_monitors = wants(&["display_name"]);
         let need_battery = wants(&[
             "battery_status",
             "battery_percent",
@@ -417,6 +458,12 @@ impl Provider for WmiHardwareProvider {
             }
             (None, None, Vec::new(), Vec::new(), Vec::new())
         };
+        #[cfg(target_os = "windows")]
+        let display_modes = if wants(&["display_resolution", "display_refresh_rate"]) {
+            windows_impl::collect_display_modes()
+        } else {
+            Vec::new()
+        };
         let at = Self::now();
         let provider = self.id();
         let mut items = Vec::new();
@@ -499,31 +546,38 @@ impl Provider for WmiHardwareProvider {
                         &at,
                     ));
                 }
-                "display_resolution" => {
+                "display_resolution" | "display_refresh_rate" => {
                     #[cfg(target_os = "windows")]
-                    if monitors.is_empty() {
-                        items.push(Self::item(
-                            key,
-                            None,
-                            None,
-                            errors.get("monitor").cloned(),
-                            &provider,
-                            &at,
-                        ));
+                    if display_modes.is_empty() {
+                        items.push(Self::item(key, None, None, None, &provider, &at));
                     } else {
-                        for (index, row) in monitors.iter().enumerate() {
-                            let value = row
-                                .screen_width
-                                .zip(row.screen_height)
-                                .map(|(w, h)| TypedValue::String(format!("{w}x{h}")));
-                            items.push(Self::item(
+                        for row in &display_modes {
+                            let value = row.mode.and_then(|(width, height, hz)| {
+                                if key == "display_resolution" && width > 0 && height > 0 {
+                                    Some(TypedValue::String(format!("{width}x{height}")))
+                                } else if key == "display_refresh_rate" && hz > 1 {
+                                    Some(TypedValue::Float64(f64::from(hz)))
+                                } else {
+                                    None
+                                }
+                            });
+                            let detail = value.is_none().then(|| {
+                                "現在のディスプレイ設定を取得できませんでした".into()
+                            });
+                            let mut item = Self::item(
                                 key,
-                                Some(InstanceId::new(format!("monitor_{index}")).unwrap()),
+                                Some(InstanceId::new(format!("display_{}", row.index)).unwrap()),
                                 value,
-                                errors.get("monitor").cloned(),
+                                detail,
                                 &provider,
                                 &at,
-                            ));
+                            );
+                            if let Some(error) = item.error.as_mut() {
+                                error.domain = ErrorDomain::Win32;
+                                error.code = "DISPLAY_MODE_UNAVAILABLE".into();
+                                error.message_key = "collection.display_mode_unavailable".into();
+                            }
+                            items.push(item);
                         }
                     }
                     #[cfg(not(target_os = "windows"))]
@@ -531,13 +585,12 @@ impl Provider for WmiHardwareProvider {
                         key,
                         None,
                         None,
-                        errors.get("monitor").cloned(),
+                        Some("Windowsでのみ利用できます".into()),
                         &provider,
                         &at,
                     ));
                 }
-                "display_refresh_rate"
-                | "display_adapter"
+                "display_adapter"
                 | "gpu_name"
                 | "gpu_vendor"
                 | "gpu_driver_version" => {
@@ -554,10 +607,6 @@ impl Provider for WmiHardwareProvider {
                     } else {
                         for (index, row) in videos.iter().enumerate() {
                             let value = match key {
-                                "display_refresh_rate" => row
-                                    .current_refresh_rate
-                                    .filter(|v| *v > 0)
-                                    .map(|v| TypedValue::Float64(f64::from(v))),
                                 "display_adapter" | "gpu_name" => {
                                     row.name.clone().map(TypedValue::String)
                                 }
