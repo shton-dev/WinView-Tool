@@ -292,7 +292,8 @@ pub fn export_with_mode(
         let definition = metadata
             .item(&item.item_id)
             .ok_or_else(|| format!("未登録のCSV項目です: {}", item.item_id))?;
-        item.validate(definition).map_err(|error| error.to_string())?;
+        item.validate(definition)
+            .map_err(|error| error.to_string())?;
     }
     let mut writer = csv::WriterBuilder::new()
         .has_headers(false)
@@ -317,7 +318,11 @@ pub fn export_with_mode(
                 }
                 value => (
                     value.map(value_to_string).unwrap_or_default(),
-                    definition.unit.as_deref().map(safe_text).unwrap_or_default(),
+                    definition
+                        .unit
+                        .as_deref()
+                        .map(safe_text)
+                        .unwrap_or_default(),
                 ),
             };
             let status = match item.status {
