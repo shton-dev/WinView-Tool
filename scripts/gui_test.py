@@ -80,6 +80,9 @@ try:
         # Native UI Automation does not depend on the WebView debugging port.
         window = Desktop(backend="uia").window(process=app.pid, title="WinView Tool")
         window.wait("visible", timeout=30)
+        window.wrapper_object().maximize()
+        time.sleep(1)
+        print(f"Window bounds: {window.rectangle()}; desktop: {ImageGrab.grab().size}", flush=True)
         def native_capture(name):
             rect = window.rectangle()
             ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom), all_screens=True).save(out / (name + ".png"))
@@ -137,9 +140,19 @@ try:
             control = combo.wrapper_object()
             from pywinauto.keyboard import send_keys
             window.set_focus()
-            control.click_input()
+            rect = control.rectangle()
+            print(f"CSV mode bounds: {rect}; offscreen: {control.element_info.element.CurrentIsOffscreen}", flush=True)
+            control.iface_expand_collapse.Expand()
             time.sleep(0.5)
             native_capture("csv-mode-expanded")
+            print(f"Expanded state: {control.iface_expand_collapse.CurrentExpandCollapseState}", flush=True)
+            print(f"Expanded children: {[(x.friendly_class_name(), x.window_text()) for x in control.descendants()]}", flush=True)
+            try:
+                control.select(label)
+            except IndexError:
+                pass
+            if combo.wrapper_object().iface_value.CurrentValue == label:
+                return
             index = ["日本語CSV", "PC管理台帳CSV", "詳細CSV（従来形式）"].index(label)
             send_keys("{HOME}" + "{DOWN}" * index + "{ENTER}", pause=0.2)
             time.sleep(0.5)
