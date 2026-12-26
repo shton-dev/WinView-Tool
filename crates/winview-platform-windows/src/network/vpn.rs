@@ -115,10 +115,12 @@ fn connections() -> Result<Vec<Result<String, String>>, String> {
             continue;
         }
         let state = status.rasconnstate;
-        let text = match state {
-            RASCS_Connected => "connected".into(),
-            RASCS_Disconnected => "disconnected".into(),
-            other => format!("state_{}", other.0),
+        let text = if state == RASCS_Connected {
+            "connected".into()
+        } else if state == RASCS_Disconnected {
+            "disconnected".into()
+        } else {
+            format!("state_{}", state.0)
         };
         result.push(Ok(text));
     }
