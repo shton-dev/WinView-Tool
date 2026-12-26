@@ -131,7 +131,29 @@ try:
             export = window.child_window(auto_id="export-button", control_type="Button")
             export.wait("enabled", timeout=30)
         native_check("05-export-ready-native", native_export_ready)
-        raise RuntimeError("Native collection and export readiness completed; inventory and CSV save remain untested")
+        def native_mode(label):
+            combo = window.child_window(auto_id="csv-mode", control_type="ComboBox")
+            combo.wait("enabled", timeout=30)
+            combo.wrapper_object().select(label)
+        def native_inventory():
+            native_mode("PC管理台帳CSV")
+            window.child_window(auto_id="export-button", control_type="Button").wrapper_object().invoke()
+            window.child_window(title="キャンセル", control_type="Button").wait("visible", timeout=30)
+            fields = [("管理番号", "TEST-001"), ("会社名", "テスト会社"), ("拠点", "本社"),
+                      ("所属部署", "総務部"), ("使用者", "テスト使用者"), ("設置場所", "事務室")]
+            for label, value in fields:
+                edit = window.child_window(title=label, control_type="Edit").wrapper_object()
+                edit.set_edit_text(value)
+                assert edit.get_value() == value, f"Inventory value mismatch: {label}"
+        def native_cancel():
+            window.child_window(title="キャンセル", control_type="Button").wrapper_object().invoke()
+            window.child_window(title="キャンセル", control_type="Button").wait_not("visible", timeout=30)
+            window.child_window(auto_id="export-button", control_type="Button").wait("enabled", timeout=30)
+        native_check("06-inventory-input-native", native_inventory)
+        native_check("07-inventory-cancel-native", native_cancel)
+        native_check("08-japanese-mode-native", lambda: native_mode("日本語CSV"))
+        native_check("09-detail-mode-native", lambda: native_mode("詳細CSV（従来形式）"))
+        raise RuntimeError("Native inventory smoke tests completed; CSV file save and field order remain untested")
     with sync_playwright() as p:
         browser = p.chromium.connect_over_cdp("http://127.0.0.1:9222", timeout=15000)
         page = browser.contexts[0].pages[0]
