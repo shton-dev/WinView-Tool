@@ -303,6 +303,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inventory_filename_handles_missing_and_invalid_parts() {
+        assert_eq!(
+            inventory_filename("会社", "山田", "PC001"),
+            "会社_山田_PC001.csv"
+        );
+        assert_eq!(inventory_filename("会社", "", "PC001"), "会社_PC001.csv");
+        assert_eq!(inventory_filename("", "", ""), "PC管理台帳.csv");
+        assert_eq!(inventory_filename("", "", "CON"), "_CON.csv");
+        assert_eq!(inventory_filename("A/B", "", "PC:1"), "A_B_PC_1.csv");
+    }
+
+    #[test]
     fn sensitive_route_addresses_require_explicit_consent() {
         let metadata = builtin_registry().unwrap();
         let category = CategoryId::new("network").unwrap();
